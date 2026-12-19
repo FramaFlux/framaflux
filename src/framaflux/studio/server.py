@@ -161,7 +161,9 @@ def _unique_path(folder: Path, filename: str) -> Path:
 class PlanSettings(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     target_duration: float = Field(default=60.0, gt=1, le=600)
+    cut_mode: Literal["music", "fixed"] = "music"
     cut_every_beats: int = Field(default=2, ge=1, le=16)
+    order: Literal["chronological", "folder"] = "chronological"
     width: int = Field(default=1920, ge=160, le=7680)
     height: int = Field(default=1080, ge=160, le=4320)
     fps: int = Field(default=30, ge=12, le=120)
@@ -292,7 +294,9 @@ def _config_from_settings(settings: PlanSettings) -> dict[str, Any]:
     cfg["timeline"].update(
         {
             "target_duration": settings.target_duration,
+            "cut_mode": settings.cut_mode,
             "cut_every_beats": settings.cut_every_beats,
+            "order": settings.order,
         }
     )
     cfg["audio"].update(

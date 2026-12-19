@@ -794,8 +794,9 @@
         <h1>Edit video at the <span class="grad">speed of thought.</span></h1>
         <p class="lede">
           FramaFlux transformă un folder de clipuri și o piesă într-un montaj de
-          <strong>~60 de secunde</strong>, cu tăieturi pe ritm. Local, determinist,
-          fără cloud și fără să atingă originalele.
+          <strong>~60 de secunde</strong>, cu tăieturi alese după muzică,
+          cadrele cele mai interesante și ordinea reală a filmării. Local,
+          determinist, fără cloud și fără să atingă originalele.
         </p>
         <div class="cta-row">
           <a class="btn btn-gold" href="#flux">Vezi fluxul <span aria-hidden="true">→</span></a>
@@ -803,7 +804,7 @@
         </div>
         <div class="stats">
           <div class="stat"><strong>60 s</strong><span>țintă montaj</span></div>
-          <div class="stat"><strong>2 bătăi</strong><span>ritm implicit</span></div>
+          <div class="stat"><strong>2–8 bătăi</strong><span>ritm după muzică</span></div>
           <div class="stat"><strong>100%</strong><span>local</span></div>
         </div>
       </div>
@@ -851,7 +852,7 @@
 
           <div class="editor-foot">
             <span>14 tăieturi</span>
-            <span>13 pe bătaie</span>
+            <span>toate pe ritm</span>
             <span>-14 LUFS</span>
           </div>
         </div>
@@ -879,8 +880,8 @@
               <path d="M4 14v-4M8 18V6M12 15V9M16 20V4M20 13v-2"/>
             </svg>
           </div>
-          <h3>Tăieturi pe bătaie</h3>
-          <p>librosa extrage BPM-ul și grid-ul de bătaie. Planul de montaj aliniază fiecare tăietură la muzică, nu la aproximări.</p>
+          <h3>Tăieturi alese de muzică</h3>
+          <p>librosa extrage BPM-ul, accentele și schimbările de notă. Planul alege tăieturile cu cel mai mult sens muzical, cu intervale variate, și le aliniază la bătaie.</p>
         </article>
 
         <article class="feature reveal">
@@ -902,7 +903,7 @@
             </svg>
           </div>
           <h3>Control din chat</h3>
-          <p>„Fă montajul din folderul X cu piesa Y, din 2 în 2 bătăi.” Skill-ul FramaFlux rulează pipeline-ul și îți arată planul înainte de randare.</p>
+          <p>„Fă montajul din folderul X cu piesa Y, cu tăieturi după muzică.” Skill-ul FramaFlux rulează pipeline-ul și îți arată planul înainte de randare.</p>
         </article>
       </div>
     </section>
@@ -921,9 +922,9 @@
       <div class="rule"></div>
 
       <div class="flow-grid">
-        <article class="step reveal"><h3>Scan</h3><p>ffprobe citește durata, rezoluția, fps-ul și rotația fiecărui clip.</p></article>
-        <article class="step reveal"><h3>Beats</h3><p>librosa detectează BPM-ul, bătaile, energia și secțiunile piesei.</p></article>
-        <article class="step reveal"><h3>Plan</h3><p>Alegem clipurile, porțiunile și momentul fiecărei tăieturi. JSON editabil.</p></article>
+        <article class="step reveal"><h3>Scan</h3><p>ffprobe citește durata, rezoluția, fps-ul, ora filmării și rotația fiecărui clip; cadrele primesc un scor de interes.</p></article>
+        <article class="step reveal"><h3>Beats</h3><p>librosa detectează BPM-ul, bătaile, accentele, schimbările muzicale și energia piesei.</p></article>
+        <article class="step reveal"><h3>Plan</h3><p>Alegem tăieturile după muzică, cea mai interesantă porțiune din fiecare clip și ordinea cronologică. JSON editabil.</p></article>
         <article class="step reveal"><h3>Render</h3><p>FFmpeg taie, concatenă, montează audio și normalizează la -14 LUFS.</p></article>
         <article class="step reveal"><h3>Export</h3><p>MP4 final și, opțional, timeline XML pentru Premiere Pro 2019.</p></article>
       </div>
@@ -950,7 +951,7 @@
         </div>
         <div class="roadmap-item reveal">
           <span class="roadmap-id">E1</span>
-          <div><h3>MVP montaj pe ritm</h3><p>scan · beats · plan · render · verify. MP4 de 55–65 s, tăieturi pe bătaie.</p></div>
+          <div><h3>MVP montaj pe ritm</h3><p>scan · beats · plan · render · verify. MP4 de 55–65 s, tăieturi alese după muzică, cadre interesante, ordine cronologică.</p></div>
           <span class="pill active">cod gata</span>
         </div>
         <div class="roadmap-item reveal">

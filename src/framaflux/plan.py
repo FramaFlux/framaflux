@@ -13,7 +13,15 @@ import unicodedata
 from typing import Any
 
 from . import brand
+from .cuts import (
+    beat_components,
+    cut_reason,
+    cut_spacing,
+    select_music_cuts,
+    spacing_summary,
+)
 from .errors import FramaFluxError
+from .highlights import window_score
 
 PLAN_VERSION = 1
 GOLDEN_RATIO_FRACTION = 0.6180339887498949
@@ -28,29 +36,147 @@ def slugify(text: str | None) -> str:
     return slug or "montaj"
 
 
+def _normalize_order(value: Any) -> str:
+    """Normalize the requested clip-order mode."""
+    text = str(value or "chronological").strip().lower()
+    aliases = {
+        "time": "chronological",
+        "date": "chronological",
+        "recording": "chronological",
+        "recorded": "chronological",
+        "cronologic": "chronological",
+        "cronologica": "chronological",
+        "cronologică": "chronological",
+    }
+    text = aliases.get(text, text)
+    if text not in {"chronological", "folder"}:
+        raise FramaFluxError(
+            f"Ordinea „{text}” nu este disponibilă. Folosește „chronological” "
+            "(data filmării) sau „folder”."
+        )
+    return text
+
+
+def _order_clips(
+    clips: list[dict[str, Any]],
+    requested: str,
+    warnings: list[str],
+) -> tuple[list[dict[str, Any]], str, int]:
+    """Order clips chronologically by capture time when metadata provides it."""
+    timed: list[tuple[float, int, dict[str, Any]]] = []
+    untimed: list[dict[str, Any]] = []
+    for index, clip in enumerate(clips):
+        raw_ts = clip.get("recorded_at_ts")
+        try:
+            timestamp = float(raw_ts) if raw_ts is not None else None
+        except (TypeError, ValueError):
+            timestamp = None
+        if timestamp is not None and math.isfinite(timestamp):
+            timed.append((timestamp, index, clip))
+        else:
+            untimed.append(clip)
+
+    if requested == "folder":
+        return list(clips), "folder", len(timed)
+    if not timed:
+        warnings.append(
+            "Clipurile nu au dată de filmare în metadate; păstrez ordinea din folder."
+        )
+        return list(clips), "folder", 0
+    if untimed:
+        warnings.append(
+            f"{len(untimed)} clipuri nu au dată de filmare; sunt puse la final "
+            "în ordinea din folder."
+        )
+    timed.sort(key=lambda item: (item[0], item[1]))
+    ordered = [clip for _, _, clip in timed] + untimed
+    return ordered, "chronological", len(timed)
+
+
+def _edge_margin_frames(clip_frames: int, needed_frames: int, fps: int) -> int:
+    """Keep source windows away from the clip's opening and closing seconds."""
+    slack = clip_frames - needed_frames
+    if slack <= 0:
+        return 0
+    duration = clip_frames / fps if fps > 0 else 0.0
+    desired = round(max(0.35, 0.08 * duration) * fps)
+    return max(0, min(desired, slack // 2))
+
+
 def _clip_in_point(
     clip: dict[str, Any],
     needed_frames: int,
     occurrence: int,
     fps: int,
-) -> tuple[int, int]:
-    """Pick a deterministic in-frame (in frames) for one use of a clip."""
+    used_in_frames: set[int] | None = None,
+) -> tuple[int, int, float | None]:
+    """Pick the most interesting deterministic source window for one clip use.
+
+    The analyzer's interest curve is evaluated against every valid window that
+    stays clear of the clip's opening/closing edges. Reuse of the same clip
+    prefers the next-best unused window. Without an analysis, a deterministic
+    hash-based position is used.
+    """
     clip_frames = math.floor(float(clip["duration"]) * fps + 1e-6)
     if clip_frames < needed_frames:
         raise FramaFluxError(
             f"Clipul {clip['file']} ({clip['duration']:.2f}s) este prea scurt pentru "
-            f"segmentul de {needed_frames / fps:.2f}s. Alege o piesă cu ritm mai rar "
-            f"sau mărește numărul de bătăi între tăieturi (--every)."
+            f"segmentul de {needed_frames / fps:.2f}s. Alege o piesă cu ritm mai rar, "
+            "o țintă mai mică sau folosește tăieturi fixe mai rare (--cut-mode fixed --every)."
         )
-    margin = min(round(0.25 * fps), max(0, (clip_frames - needed_frames) // 2))
-    available = clip_frames - needed_frames - 2 * margin
-    if available < 0:
-        margin = 0
-        available = clip_frames - needed_frames
+    margin = _edge_margin_frames(clip_frames, needed_frames, fps)
+    available = max(0, clip_frames - needed_frames - 2 * margin)
+    low = margin
+    high = margin + available
+
     digest = hashlib.sha1(str(clip["file"]).encode("utf-8")).hexdigest()[:8]
     seed_fraction = int(digest, 16) / 0xFFFFFFFF
     fraction = (seed_fraction + occurrence * GOLDEN_RATIO_FRACTION) % 1.0
-    return margin + round(fraction * available), clip_frames
+    fallback_in = low + round(fraction * available)
+
+    highlights = clip.get("highlights")
+    if not isinstance(highlights, dict) or not highlights.get("scores"):
+        return fallback_in, clip_frames, None
+
+    step = max(1, round(fps * 0.1))
+    candidates = list(range(low, high + 1, step))
+    if candidates[-1] != high:
+        candidates.append(high)
+    scored: list[tuple[int, float]] = []
+    for in_frame in candidates:
+        score = window_score(
+            highlights,
+            in_frame / fps,
+            (in_frame + needed_frames) / fps,
+        )
+        if score is not None:
+            scored.append((in_frame, float(score)))
+    if not scored:
+        return fallback_in, clip_frames, None
+
+    span = max(1, high - low)
+
+    def cyclic_distance(in_frame: int) -> float:
+        relative = (in_frame - low) / span
+        return abs(((relative - fraction + 0.5) % 1.0) - 0.5)
+
+    scored.sort(key=lambda item: (-item[1], cyclic_distance(item[0]), item[0]))
+    used = used_in_frames or set()
+    chosen_frame, chosen_score = next(
+        ((frame, score) for frame, score in scored if frame not in used),
+        scored[0],
+    )
+    return int(chosen_frame), clip_frames, round(float(chosen_score), 4)
+
+
+def _per_beat(values: Any, indices: list[int]) -> list[float]:
+    """Slice an optional per-beat feature list to the valid beat indices."""
+    if not isinstance(values, list) or not values:
+        return [0.0] * len(indices)
+    return [
+        float(values[i]) if 0 <= i < len(values) else 0.0
+        for i in indices
+    ]
 
 
 def _select_end(
@@ -140,29 +266,34 @@ def build_plan(
 
     target = float(timeline_cfg["target_duration"])
     stride = int(timeline_cfg["cut_every_beats"])
+    raw_cut_mode = str(timeline_cfg.get("cut_mode", "music")).strip().lower()
+    if raw_cut_mode in {"auto", "adaptive", "automat"}:
+        raw_cut_mode = "music"
+    if raw_cut_mode not in {"music", "fixed"}:
+        raise FramaFluxError(
+            f"Modul de tăiere „{raw_cut_mode}” nu este acceptat. "
+            "Folosește „music” (automat după muzică) sau „fixed” (la fiecare N bătăi)."
+        )
+    cut_mode = raw_cut_mode
     if target <= 0:
         raise FramaFluxError("Durata țintă trebuie să fie pozitivă.")
     if stride < 1:
         raise FramaFluxError("Numărul de bătăi între tăieturi trebuie să fie cel puțin 1.")
-    order = str(timeline_cfg.get("order", "folder"))
-    if order != "folder":
-        raise FramaFluxError(
-            f"Ordinea „{order}” nu este disponibilă încă. Folosește ordinea „folder”."
-        )
+    order_requested = _normalize_order(timeline_cfg.get("order", "chronological"))
     tolerance = float(timeline_cfg.get("duration_tolerance", 5.0))
     min_clip = float(timeline_cfg.get("min_clip_seconds", 0.5))
     max_clip = float(timeline_cfg.get("max_clip_seconds", 5.0))
 
     music_duration = float(beat_data["duration"])
     raw_beats = [float(b) for b in beat_data.get("beats", [])]
-    raw_energy = [float(e) for e in beat_data.get("beat_energy", [])]
-    valid = [
-        (t, raw_energy[i] if i < len(raw_energy) else 0.0)
-        for i, t in enumerate(raw_beats)
-        if 0.0 <= t <= music_duration + 1e-9
+    valid_indices = [
+        i for i, t in enumerate(raw_beats) if 0.0 <= t <= music_duration + 1e-9
     ]
-    beats = [t for t, _ in valid]
-    beat_energy = [e for _, e in valid]
+    beats = [raw_beats[i] for i in valid_indices]
+    beat_energy = _per_beat(beat_data.get("beat_energy"), valid_indices)
+    beat_onset = _per_beat(beat_data.get("beat_onset"), valid_indices)
+    beat_peak = _per_beat(beat_data.get("beat_peak"), valid_indices)
+    beat_novelty = _per_beat(beat_data.get("beat_novelty"), valid_indices)
     if len(beats) < 2:
         raise FramaFluxError(
             "Analiza audio nu a găsit suficiente bătăi pentru a construi montajul."
@@ -173,6 +304,8 @@ def build_plan(
         warnings.append(
             f"Piesa are {music_duration:.1f}s, sub fereastra țintă de {target:.0f}s."
         )
+    clips, order_used, timed_clips = _order_clips(clips, order_requested, warnings)
+    clip_durations = [float(c["duration"]) for c in clips]
 
     i0 = next((i for i, t in enumerate(beats) if t >= min_clip - 1e-9), None)
     if i0 is None:
@@ -180,9 +313,47 @@ def build_plan(
             "Piesa nu are nicio bătaie după prima jumătate de secundă; nu pot plasa tăieturi."
         )
 
-    cut_indices, end_index, synthetic_end, select_warnings = _select_end(
-        beats, i0, stride, target, tolerance, min_clip, music_duration
+    components = beat_components(
+        len(beats), beat_energy, beat_onset, beat_peak, beat_novelty
     )
+    salience = components["salience"]
+    used_mode = cut_mode
+    fallback = False
+    if cut_mode == "music":
+        selection = select_music_cuts(
+            beats,
+            salience,
+            target=target,
+            tolerance=tolerance,
+            min_clip=min_clip,
+            max_clip=max_clip,
+            clip_count=len(clips),
+            music_duration=music_duration,
+            clip_durations=clip_durations,
+        )
+        if selection.end_index is not None:
+            cut_indices = selection.cut_indices
+            end_index = selection.end_index
+            synthetic_end = None
+            select_warnings = list(selection.warnings)
+        else:
+            used_mode = "fixed"
+            fallback = True
+            cut_indices, end_index, synthetic_end, select_warnings = _select_end(
+                beats, i0, stride, target, tolerance, min_clip, music_duration
+            )
+            select_warnings = [
+                *selection.warnings,
+                (
+                    "Selecția automată după muzică nu a găsit o variantă validă; "
+                    "folosesc ritmul uniform de rezervă."
+                ),
+                *select_warnings,
+            ]
+    else:
+        cut_indices, end_index, synthetic_end, select_warnings = _select_end(
+            beats, i0, stride, target, tolerance, min_clip, music_duration
+        )
     warnings.extend(select_warnings)
 
     if end_index is not None:
@@ -208,6 +379,7 @@ def build_plan(
 
     segments: list[dict[str, Any]] = []
     use_counts: dict[str, int] = {}
+    used_in_frames: dict[str, set[int]] = {}
     for i in range(len(frame_bounds) - 1):
         start_frame = frame_bounds[i]
         stop_frame = frame_bounds[i + 1]
@@ -218,8 +390,12 @@ def build_plan(
         file_name = str(clip["file"])
         occurrence = use_counts.get(file_name, 0)
         use_counts[file_name] = occurrence + 1
+        seen_frames = used_in_frames.setdefault(file_name, set())
 
-        in_frame, _clip_frames = _clip_in_point(clip, seg_frames, occurrence, fps)
+        in_frame, _clip_frames, source_interest = _clip_in_point(
+            clip, seg_frames, occurrence, fps, seen_frames
+        )
+        seen_frames.add(in_frame)
         source_in = in_frame / fps
         source_out = (in_frame + seg_frames) / fps
         seg_duration = seg_frames / fps
@@ -231,12 +407,16 @@ def build_plan(
             beat_time: float | None = None
             deviation: float | None = None
             on_beat: bool | None = None
+            reason: str | None = None
+            beat_salience: float | None = None
         else:
             b_ref = interior_beats[i - 1]
             beat_index = int(b_ref)
             beat_time = beats[beat_index]
             deviation = abs(seg_start - beat_time)
             on_beat = deviation <= (1.0 / fps + 1e-6)
+            reason = cut_reason(components, beat_index)
+            beat_salience = round(float(salience[beat_index]), 4)
 
         segments.append(
             {
@@ -245,6 +425,7 @@ def build_plan(
                 "clip_duration": round(float(clip["duration"]), 4),
                 "source_in": round(source_in, 4),
                 "source_out": round(source_out, 4),
+                "source_interest": round(source_interest, 4) if source_interest is not None else None,
                 "start_frame": start_frame,
                 "end_frame": stop_frame,
                 "frames": seg_frames,
@@ -255,6 +436,8 @@ def build_plan(
                 "cut_beat_time": round(beat_time, 4) if beat_time is not None else None,
                 "cut_deviation": round(deviation, 4) if deviation is not None else None,
                 "on_beat": on_beat,
+                "cut_reason": reason,
+                "cut_salience": beat_salience,
             }
         )
 
@@ -272,12 +455,22 @@ def build_plan(
     if too_short:
         warnings.append(
             f"{len(too_short)} segmente sunt sub {min_clip:.2f}s "
-            f"(ex. segmentele {', '.join(map(str, too_short[:5]))}); încearcă --every mai mare."
+            f"(ex. segmentele {', '.join(map(str, too_short[:5]))}); "
+            "încearcă un ritm mai rar (--cut-mode fixed --every N)."
         )
     if too_long:
         warnings.append(
-            f"{len(too_long)} segmente depășesc {max_clip:.2f}s; încearcă --every mai mic."
+            f"{len(too_long)} segmente depășesc {max_clip:.2f}s; "
+            "încearcă un ritm mai rar sau o țintă diferită."
         )
+
+    spacing = cut_spacing(beats, list(interior_beats), end_index, synthetic_end)
+    spacing_info = spacing_summary(spacing)
+    interests = [s["source_interest"] for s in segments if s["source_interest"] is not None]
+    highlighted_clips = sum(1 for c in clips if isinstance(c.get("highlights"), dict))
+    average_interest = round(sum(interests) / len(interests), 4) if interests else None
+    saliences = [s["cut_salience"] for s in segments[1:] if s["cut_salience"] is not None]
+    average_salience = round(sum(saliences) / len(saliences), 4) if saliences else None
 
     if end_index is not None:
         end_beat_time: float | None = round(beats[end_index], 4)
@@ -307,8 +500,12 @@ def build_plan(
             "target_duration": target,
             "duration": total_duration,
             "total_frames": segments[-1]["end_frame"],
+            "cut_mode": used_mode,
+            "requested_cut_mode": cut_mode,
+            "cut_fallback": fallback,
             "cut_every_beats": stride,
-            "order": order,
+            "order": order_used,
+            "order_requested": order_requested,
             "min_clip_seconds": min_clip,
             "max_clip_seconds": max_clip,
             "duration_tolerance": tolerance,
@@ -340,6 +537,8 @@ def build_plan(
             "folder": scan["folder"],
             "count": len(clips),
             "order": [str(c["file"]) for c in clips],
+            "highlighted": highlighted_clips,
+            "with_recorded_time": timed_clips,
         },
         "segments": segments,
         "diagnostics": {
@@ -347,10 +546,20 @@ def build_plan(
             "cuts": cuts,
             "cuts_on_beat": cuts_on_beat,
             "on_beat_ratio": round(ratio, 4),
+            "cut_mode": cut_mode,
+            "used_cut_mode": used_mode,
+            "cut_fallback": fallback,
             "beat_count": len(beats),
             "bpm": float(beat_data["bpm"]),
+            "order_requested": order_requested,
+            "order_used": order_used,
+            "clips_with_recorded_time": timed_clips,
+            "highlighted_clips": highlighted_clips,
+            "average_interest": average_interest,
+            "average_cut_salience": average_salience,
             "unique_clips_used": len(use_counts),
             "repeated_uses": repeated,
+            **spacing_info,
             "warnings": warnings,
         },
     }
@@ -387,35 +596,77 @@ def print_plan(plan: dict[str, Any], plan_path: str | None = None) -> None:
     brand.emit()
     title = f"plan · {project['name']}"
     brand.emit("  " + brand.bright(title))
-    brand.emit("  " + brand.deep("-" * 92))
+    line = "-" * 108
+    brand.emit("  " + brand.deep(line))
     header = (
-        f"  {'#':>3}  {'Clip':<30} {'In -> Out':>15} {'Dur':>6} "
-        f"{'Start':>7}  {'Bătaie':>7}  {'':<2}"
+        f"  {'#':>3}  {'Clip':<28} {'In -> Out':>15} {'Dur':>6} "
+        f"{'Start':>7}  {'Bătaie':>7}  {'':<2} {'Motiv tăietură':<20}"
     )
     brand.emit(brand.muted(header))
     for seg in plan["segments"]:
         name = seg["clip"]
-        if len(name) > 29:
-            name = name[:26] + "..."
+        if len(name) > 27:
+            name = name[:24] + "..."
         in_out = f"{seg['source_in']:.2f}->{seg['source_out']:.2f}"
         if seg["cut_beat_time"] is None:
             beat_text = "start"
             mark = ""
+            reason = "început"
         else:
             beat_text = f"{seg['cut_beat_time']:.2f}"
             mark = brand.style(brand.OK, brand.GOLD_BRIGHT) if seg["on_beat"] else brand.warn("~")
+            reason = str(seg.get("cut_reason") or "bătaie")
         brand.emit(
-            f"  {seg['index']:>3}  {brand.cream(f'{name:<30}')} {in_out:>15} "
-            f"{seg['duration']:>5.2f}s {seg['timeline_start']:>7.2f}  {beat_text:>7}  {mark}"
+            f"  {seg['index']:>3}  {brand.cream(f'{name:<28}')} {in_out:>15} "
+            f"{seg['duration']:>5.2f}s {seg['timeline_start']:>7.2f}  {beat_text:>7}  "
+            f"{mark:<2} {brand.muted(f'{reason:<20}')}"
         )
-    brand.emit("  " + brand.deep("-" * 92))
+    brand.emit("  " + brand.deep(line))
     summary = (
         f"{timeline['duration']:.2f}s · {project['width']}x{project['height']} · "
         f"{project['fps']} fps · {diag['segments']} segmente · {diag['cuts']} tăieturi, "
-        f"{diag['cuts_on_beat']}/{diag['cuts']} pe bătaie ({diag['on_beat_ratio'] * 100:.0f}%) · "
+        f"{diag['cuts_on_beat']}/{diag['cuts']} pe ritm ({diag['on_beat_ratio'] * 100:.0f}%) · "
         f"{diag['bpm']:.1f} BPM · {diag['unique_clips_used']}/{plan['clips']['count']} clipuri unice"
     )
     brand.emit("  " + brand.cream(summary))
+
+    mode_text = (
+        "automat, după muzică (accent, schimbări de notă/ritm, energie)"
+        if diag.get("used_cut_mode") == "music"
+        else (
+            "fix de rezervă, la fiecare "
+            f"{timeline.get('cut_every_beats', 2)} bătăi"
+            if diag.get("cut_fallback")
+            else f"fix, la fiecare {timeline.get('cut_every_beats', 2)} bătăi"
+        )
+    )
+    spacing_text = ""
+    if "cut_spacing_min" in diag:
+        spacing_text = (
+            f" · ritm {diag['cut_spacing_min']}–{diag['cut_spacing_max']} bătăi "
+            f"(medie {diag['cut_spacing_mean']:.1f})"
+        )
+    brand.emit("  " + brand.muted("Tăieturi: ") + brand.cream(mode_text) + brand.muted(spacing_text))
+    order_text = (
+        f"cronologică după data filmării ({diag.get('clips_with_recorded_time', 0)}/"
+        f"{plan['clips']['count']} clipuri cu timestamp)"
+        if diag.get("order_used") == "chronological"
+        else "ordinea din folder"
+    )
+    interest_text = ""
+    if diag.get("average_interest") is not None:
+        interest_text = (
+            f" · interes mediu al cadrelor alese {diag['average_interest'] * 100:.0f}%"
+        )
+    brand.emit(
+        "  "
+        + brand.muted("Clipuri: ")
+        + brand.cream(order_text)
+        + brand.muted(
+            f" · {diag.get('highlighted_clips', 0)}/{plan['clips']['count']} analizate pentru "
+            f"momentele interesante{interest_text}"
+        )
+    )
     if diag["repeated_uses"]:
         brand.emit(
             "  "

@@ -6,11 +6,28 @@ import json
 import re
 import shutil
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from . import brand
 from .errors import FramaFluxError
+from .highlights import analyze_folder_highlights
+
+RECORDED_AT_TAGS = (
+    "com.apple.quicktime.creationdate",
+    "creation_time",
+    "date_recorded",
+    "date_time_original",
+    "recorded_at",
+    "date",
+)
+TIME_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y:%m:%d %H:%M:%S",
+    "%Y/%m/%d %H:%M:%S",
+    "%Y-%m-%d",
+)
 
 VIDEO_EXTENSIONS = {
     ".mp4",
@@ -79,6 +96,58 @@ def _rotation(stream: dict[str, Any]) -> int:
     return 0
 
 
+def parse_recorded_at(value: Any) -> tuple[str, float] | None:
+    """Parse a camera timestamp into (UTC ISO text, epoch seconds)."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    candidate = raw
+    if candidate.endswith(("Z", "z")):
+        candidate = candidate[:-1] + "+00:00"
+    offset = re.match(r"^(.*[+-]\d{2})(\d{2})$", candidate)
+    if offset:
+        candidate = f"{offset.group(1)}:{offset.group(2)}"
+    parsed: datetime | None = None
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        for fmt in TIME_FORMATS:
+            try:
+                parsed = datetime.strptime(candidate, fmt)
+                break
+            except ValueError:
+                continue
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    parsed = parsed.astimezone(UTC)
+    if not 1980 <= parsed.year <= 2100:
+        return None
+    return parsed.isoformat(timespec="seconds").replace("+00:00", "Z"), round(parsed.timestamp(), 3)
+
+
+def _recording_metadata(data: dict[str, Any]) -> tuple[str | None, float | None, str | None]:
+    """Return capture timestamp from format/stream tags when the camera wrote one."""
+    sections: list[dict[str, Any]] = [data.get("format") or {}]
+    sections.extend(s for s in data.get("streams") or [] if isinstance(s, dict))
+    merged: dict[str, str] = {}
+    for section in sections:
+        tags = section.get("tags") or {}
+        if not isinstance(tags, dict):
+            continue
+        for key, value in tags.items():
+            tag = str(key).casefold()
+            if tag not in merged and isinstance(value, str) and value.strip():
+                merged[tag] = value.strip()
+    for tag in RECORDED_AT_TAGS:
+        if tag in merged:
+            parsed = parse_recorded_at(merged[tag])
+            if parsed is not None:
+                return parsed[0], parsed[1], tag
+    return None, None, None
+
+
 def probe_clip(path: str | Path) -> dict[str, Any]:
     """Return normalized metadata for one media file using ffprobe."""
     clip_path = Path(path)
@@ -132,6 +201,7 @@ def probe_clip(path: str | Path) -> dict[str, Any]:
         raise FramaFluxError(f"Fișierul {clip_path.name} nu conține un flux video.")
 
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    recorded_at, recorded_at_ts, recorded_at_source = _recording_metadata(data)
 
     def _float(value: Any) -> float | None:
         try:
@@ -165,6 +235,9 @@ def probe_clip(path: str | Path) -> dict[str, Any]:
         "has_audio": audio is not None,
         "audio_codec": (audio or {}).get("codec_name") or "",
         "size_bytes": int(fmt.get("size") or 0),
+        "recorded_at": recorded_at,
+        "recorded_at_ts": recorded_at_ts,
+        "recorded_at_source": recorded_at_source,
     }
     if audio is not None:
         info["audio_sample_rate"] = int(audio.get("sample_rate") or 0)
@@ -193,8 +266,8 @@ def discover_clips(folder: str | Path) -> list[Path]:
     return files
 
 
-def scan_folder(folder: str | Path) -> dict[str, Any]:
-    """Probe every video in the folder and return a JSON-serializable scan."""
+def scan_folder(folder: str | Path, analyze_highlights: bool = True) -> dict[str, Any]:
+    """Probe every video in the folder and analyze its most interesting moments."""
     root = Path(folder).resolve()
     files = discover_clips(root)
     clips: list[dict[str, Any]] = []
@@ -203,10 +276,12 @@ def scan_folder(folder: str | Path) -> dict[str, Any]:
         # Scan order is the folder order; make it explicit so consumers never re-sort.
         info["path"] = str(path)
         clips.append(info)
+    highlighted = analyze_folder_highlights(clips) if analyze_highlights else 0
     return {
         "folder": str(root),
         "clip_count": len(clips),
         "clips": clips,
+        "highlighted_clips": highlighted,
     }
 
 
@@ -223,7 +298,10 @@ def print_scan(scan: dict[str, Any]) -> None:
     brand.emit()
     brand.emit("  " + brand.bright(f"scan · {scan['clip_count']} clipuri"))
     brand.emit("  " + brand.deep("-" * 78))
-    header = f"  {'#':>3}  {'Fișier':<34} {'Durată':>8} {'Rezoluție':>10} {'FPS':>6} {'Audio':>5}"
+    header = (
+        f"  {'#':>3}  {'Fișier':<34} {'Durată':>8} {'Rezoluție':>10} "
+        f"{'FPS':>6} {'Audio':>5} {'Interes':>7}"
+    )
     brand.emit(brand.muted(header))
     for idx, clip in enumerate(scan["clips"], start=1):
         name = clip["file"]
@@ -233,6 +311,19 @@ def print_scan(scan: dict[str, Any]) -> None:
         res = f"{clip['width']}x{clip['height']}"
         fps = f"{clip['fps']:.0f}" if float(clip["fps"]).is_integer() else f"{clip['fps']:.2f}"
         audio = "da" if clip["has_audio"] else "-"
-        brand.emit(f"  {idx:>3}  {brand.cream(f'{name:<34}')} {dur:>8} {res:>10} {fps:>6} {audio:>5}")
+        curve = clip.get("highlights")
+        interest = f"{curve['max_score']:.2f}" if isinstance(curve, dict) else "-"
+        brand.emit(
+            f"  {idx:>3}  {brand.cream(f'{name:<34}')} {dur:>8} {res:>10} "
+            f"{fps:>6} {audio:>5} {interest:>7}"
+        )
+    highlighted = int(scan.get("highlighted_clips") or 0)
+    if highlighted:
+        brand.emit()
+        brand.emit(
+            "  "
+            + brand.gold(f"{highlighted}/{scan['clip_count']}")
+            + brand.muted(" clipuri analizate pentru momentele cele mai interesante.")
+        )
     brand.emit()
     brand.emit("  " + brand.muted(f"Folder: {scan['folder']}"))

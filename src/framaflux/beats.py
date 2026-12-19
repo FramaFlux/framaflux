@@ -1,4 +1,14 @@
-"""Analyze a soundtrack with librosa: BPM, beat grid and per-beat energy."""
+"""Analyze a soundtrack with librosa: BPM, beat grid, energy, accents, novelty.
+
+Beyond the beat grid, each beat gets three musical signals used by the
+automatic cut selector:
+
+- ``beat_onset`` / ``beat_peak``: attack / accent strength (percussion and
+  note attacks, i.e. where a new note or rhythm hit lands);
+- ``beat_energy``: RMS loudness of the beat window;
+- ``beat_novelty``: how much melody, harmony, timbre and energy change between
+  the few beats before and after it (section / phrase / chord changes).
+"""
 
 from __future__ import annotations
 
@@ -9,7 +19,9 @@ from . import brand
 from .errors import FramaFluxError
 
 DEFAULT_SR = 22050
+HOP_LENGTH = 512
 FALLBACK_BPM = 120.0
+NOVELTY_WINDOW = 4
 
 
 def analyze_beats(music_path: str | Path, sr: int = DEFAULT_SR) -> dict[str, Any]:
@@ -66,18 +78,75 @@ def analyze_beats(music_path: str | Path, sr: int = DEFAULT_SR) -> dict[str, Any
             f"Prea puține bătăi detectate; am generat o grilă uniformă la {tempo_value:.1f} BPM."
         )
 
-    # Per-beat RMS energy, normalized 0..1, to help future plans choose loud moments.
-    rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=512)[0]
-    rms_times = librosa.frames_to_time(np.arange(len(rms)), sr=sample_rate)
-    energies: list[float] = []
+    # Per-beat features aligned to the beat windows. All arrays share the same
+    # frame grid (hop_length=512).
+    onset_env = librosa.onset.onset_strength(y=y, sr=sample_rate, hop_length=HOP_LENGTH)
+    rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=HOP_LENGTH)[0]
+    mfcc = librosa.feature.mfcc(y=y, sr=sample_rate, n_mfcc=9, hop_length=HOP_LENGTH)
+    chroma = librosa.feature.chroma_stft(y=y, sr=sample_rate, hop_length=HOP_LENGTH)
+    centroid = librosa.feature.spectral_centroid(y=y, sr=sample_rate, hop_length=HOP_LENGTH)[0]
+
+    frames = min(len(onset_env), len(rms), mfcc.shape[1], chroma.shape[1], len(centroid))
+    onset_env = np.asarray(onset_env[:frames], dtype=float)
+    rms = np.asarray(rms[:frames], dtype=float)
+    mfcc = np.asarray(mfcc[:, :frames], dtype=float)
+    chroma = np.asarray(chroma[:, :frames], dtype=float)
+    centroid = np.asarray(centroid[:frames], dtype=float)
+    frame_times = librosa.times_like(onset_env, sr=sample_rate, hop_length=HOP_LENGTH)
+
+    beat_count = len(beat_times)
+    step_default = 60.0 / tempo_value
+    windows: list[tuple[float, float]] = []
     for i, start in enumerate(beat_times):
-        if i + 1 < len(beat_times):
+        if i + 1 < beat_count:
             end = beat_times[i + 1]
         else:
-            step = start - beat_times[i - 1] if i > 0 else 60.0 / tempo_value
+            step = start - beat_times[i - 1] if i > 0 else step_default
             end = min(duration, start + step)
-        mask = (rms_times >= start) & (rms_times < max(end, start + 1e-3))
-        energies.append(float(np.mean(rms[mask])) if np.any(mask) else 0.0)
+        windows.append((start, max(end, start + 1e-3)))
+
+    energies: list[float] = []
+    beat_onset: list[float] = []
+    beat_peak: list[float] = []
+    feature_rows: list[list[float]] = []
+    dim = 12 + 8 + 2
+    for start, end in windows:
+        a = int(np.searchsorted(frame_times, start, side="left"))
+        b = int(np.searchsorted(frame_times, end, side="left"))
+        if a >= frames:
+            a = frames - 1
+        if b <= a:
+            b = min(frames, a + 1)
+        energies.append(float(np.mean(rms[a:b])))
+        beat_onset.append(float(np.mean(onset_env[a:b])))
+        near_a = max(0, int(np.searchsorted(frame_times, start - 0.07, side="left")))
+        near_b = min(frames, max(near_a + 1, int(np.searchsorted(frame_times, start + 0.09, side="left"))))
+        beat_peak.append(float(np.max(onset_env[near_a:near_b])))
+        row = [0.0] * dim
+        row[0:12] = chroma[:, a:b].mean(axis=1).tolist()
+        row[12:20] = mfcc[1:9, a:b].mean(axis=1).tolist()
+        row[20] = float(np.mean(centroid[a:b])) / 1000.0
+        row[21] = energies[-1] * 10.0
+        feature_rows.append(row)
+
+    matrix = np.asarray(feature_rows, dtype=float)
+    if len(matrix) > 1:
+        mean = matrix.mean(axis=0)
+        std = matrix.std(axis=0)
+        std[std < 1e-8] = 1.0
+        z = (matrix - mean) / std
+        novelty = np.zeros(len(matrix), dtype=float)
+        for i in range(len(matrix)):
+            left = z[max(0, i - NOVELTY_WINDOW) : i]
+            right = z[i : i + NOVELTY_WINDOW]
+            if len(left) and len(right):
+                delta = right.mean(axis=0) - left.mean(axis=0)
+                novelty[i] = float(np.linalg.norm(delta) / np.sqrt(dim))
+        novelty = np.convolve(novelty, np.array([0.25, 0.5, 0.25]), mode="same")
+        beat_novelty = [float(v) for v in novelty]
+    else:
+        beat_novelty = [0.0] * len(matrix)
+
     peak = max(energies) if energies else 0.0
     if peak > 0:
         energies = [round(e / peak, 4) for e in energies]
@@ -92,6 +161,9 @@ def analyze_beats(music_path: str | Path, sr: int = DEFAULT_SR) -> dict[str, Any
         "beat_count": len(beat_times),
         "beats": beat_times,
         "beat_energy": energies,
+        "beat_onset": [round(v, 4) for v in beat_onset],
+        "beat_peak": [round(v, 4) for v in beat_peak],
+        "beat_novelty": [round(v, 4) for v in beat_novelty],
         "warnings": warnings,
     }
 

@@ -120,9 +120,9 @@ def verify_video(
         cuts_on_beat = int(diag.get("cuts_on_beat", 0))
         ratio = float(diag.get("on_beat_ratio", 0.0))
         check(
-            "Tăieturi pe bătaie",
+            "Tăieturi pe ritm",
             ratio >= 0.9,
-            f"{cuts_on_beat}/{cuts} ({ratio * 100:.0f}%), prag 90%",
+            f"{cuts_on_beat}/{cuts} pe bătaie ({ratio * 100:.0f}%), prag 90%",
         )
         measured["cuts"] = cuts
         measured["cuts_on_beat"] = cuts_on_beat
@@ -174,7 +174,7 @@ def summary_line(report: dict[str, Any]) -> str:
     if m.get("loudness_lufs") is not None:
         parts.append(f"{m['loudness_lufs']:.1f} LUFS")
     if "cuts" in m:
-        parts.append(f"{m['cuts']} tăieturi, {m['cuts_on_beat']} pe bătaie")
+        parts.append(f"{m['cuts']} tăieturi, {m['cuts_on_beat']} pe ritm")
     return " · ".join(parts)
 
 

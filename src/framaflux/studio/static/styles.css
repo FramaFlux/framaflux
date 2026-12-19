@@ -817,6 +817,13 @@ h1 {
   box-shadow: 0 0 8px rgba(212, 175, 55, 0.7);
 }
 
+.cut-reason {
+  margin-left: 6px;
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+}
+
 .beat-dot.off { background: var(--fail); box-shadow: none; }
 
 .table-foot {
@@ -846,7 +853,8 @@ h1 {
 .replan-card .muted { margin: 0; font-size: 12.5px; }
 
 .replan-controls { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.replan-controls .field { width: 130px; }
+.replan-controls .field { width: auto; min-width: 130px; }
+.replan-controls select { min-width: 190px; }
 
 /* ── Render ─────────────────────────────────────────────────── */
 

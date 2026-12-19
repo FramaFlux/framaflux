@@ -259,6 +259,25 @@
     el.classList.toggle("is-busy", kind === "busy");
   };
 
+  const parseCutChoice = (value) => {
+    const text = String(value || "music");
+    if (text.startsWith("fixed")) {
+      const every = Math.max(1, Math.round(Number(text.split("-")[1]) || 2));
+      return { cut_mode: "fixed", cut_every_beats: every };
+    }
+    return { cut_mode: "music", cut_every_beats: 2 };
+  };
+
+  const setCutChoice = (select, settings) => {
+    if (!select) return;
+    if ((settings.cut_mode || "music") === "fixed") {
+      const wanted = `fixed-${settings.cut_every_beats ?? 2}`;
+      select.value = Array.from(select.options).some((o) => o.value === wanted) ? wanted : "music";
+    } else {
+      select.value = "music";
+    }
+  };
+
   const currentSettings = () => {
     const formats = state.defaults?.formats || [];
     const format = formats.find((f) => f.id === $("#formatSelect").value) || {
@@ -266,10 +285,13 @@
       height: 1080,
       fps: 30,
     };
+    const cut = parseCutChoice($("#cutMode").value);
     return {
       name: $("#projectName").value.trim() || null,
       target_duration: num($("#targetDuration").value, 60),
-      cut_every_beats: Math.round(num($("#cutEvery").value, 2)),
+      cut_mode: cut.cut_mode,
+      cut_every_beats: cut.cut_every_beats,
+      order: $("#clipOrder").value,
       width: format.width,
       height: format.height,
       fps: format.fps,
@@ -423,16 +445,31 @@
     const name = info.name || "Proiect FramaFlux";
 
     $("#planTitle").textContent = name;
-    $("#planSubtitle").textContent =
-      `${diag.segments || 0} segmente · fiecare tăietură pe grid-ul de bătaie · plan editabil`;
+    const mode = diag.used_cut_mode || "music";
+    let subtitle = `${diag.segments || 0} segmente · tăieturi alese automat după muzică`;
+    if (mode === "fixed") {
+      subtitle = diag.cut_fallback
+        ? `${diag.segments || 0} segmente · ritm fix de rezervă (${timeline.cut_every_beats ?? 2} bătăi)`
+        : `${diag.segments || 0} segmente · tăieturi fixe la fiecare ${timeline.cut_every_beats ?? 2} bătăi`;
+    }
+    if (diag.order_used === "chronological") {
+      subtitle += " · ordine cronologică după ora filmării";
+    }
+    $("#planSubtitle").textContent = subtitle;
 
+    const spacingValue =
+      diag.cut_spacing_min != null && mode === "music"
+        ? `${diag.cut_spacing_min}–${diag.cut_spacing_max} bătăi`
+        : `${timeline.cut_every_beats ?? 2} bătăi`;
     const stats = [
       ["DURATĂ", fmtDur(timeline.duration), "is-gold"],
       ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—", ""],
       ["SEGMENTE", String(diag.segments ?? "—"), ""],
-      ["TĂIETURI PE BĂTAIE", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`, "is-gold"],
+      ["TĂIETURI PE RITM", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`, "is-gold"],
+      ["RITM", spacingValue, ""],
+      ["INTERES CADRE", diag.average_interest != null ? `${Math.round(diag.average_interest * 100)}%` : "—", ""],
+      ["ORDINE", diag.order_used === "chronological" ? "Cronologică" : "Folder", ""],
       ["CLIPURI UNICE", `${diag.unique_clips_used ?? 0}/${plan.clips?.count ?? "—"}`, ""],
-      ["FORMAT", `${info.width || "—"}×${info.height || "—"}`, ""],
     ];
     $("#planStats").innerHTML = stats
       .map(
@@ -453,31 +490,41 @@
 
     const rows = (plan.segments || []).map((segment) => {
       const beat = segment.cut_beat_time;
+      const interest =
+        segment.source_interest != null
+          ? ` · interes cadru ${Math.round(Number(segment.source_interest) * 100)}%`
+          : "";
+      const reason = segment.cut_reason || "bătaie";
       return `
         <tr class="${segment.index === 1 ? "is-first" : ""}">
           <td class="mono">${String(segment.index).padStart(2, "0")}</td>
           <td class="clip-name" title="${escapeHtml(segment.clip)}">${escapeHtml(segment.clip)}</td>
-          <td class="mono">${fmtDur(segment.source_in)} → ${fmtDur(segment.source_out)}</td>
+          <td class="mono" title="Fereastră din clip${interest}">${fmtDur(segment.source_in)} → ${fmtDur(segment.source_out)}</td>
           <td class="mono">${fmtDur(segment.duration)}</td>
           <td class="mono">${fmtDur(segment.timeline_start)}</td>
           <td class="mono">${beat === null || beat === undefined ? "start" : fmtDur(beat)}</td>
-          <td class="center">${
+          <td>${
             segment.index === 1
               ? '<span class="mono">start</span>'
-              : `<span class="beat-dot ${segment.on_beat ? "" : "off"}" title="${segment.on_beat ? "pe bătaie" : "în afara bătaiei"}"></span>`
+              : `<span class="beat-dot ${segment.on_beat ? "" : "off"}" title="${segment.on_beat ? "pe bătaie" : "în afara bătaiei"}"></span><span class="cut-reason">${escapeHtml(reason)}</span>`
           }</td>
         </tr>`;
     });
     $("#planRows").innerHTML = rows.join("");
     $("#segmentCount").textContent = `${rows.length} segmente`;
+    const rhythm =
+      diag.cut_spacing_min != null && mode === "music"
+        ? `ritm ${diag.cut_spacing_min}–${diag.cut_spacing_max} bătăi · `
+        : "";
     $("#planSummary").textContent =
       `${fmtDur(timeline.duration)} · ${diag.bpm ? diag.bpm.toFixed(1) : "—"} BPM · ` +
-      `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0} tăieturi pe bătaie · ` +
+      `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0} tăieturi pe ritm · ${rhythm}` +
       `${diag.repeated_uses || 0} refolosiri`;
 
     const settings = project.settings || {};
     $("#replanTarget").value = settings.target_duration ?? 60;
-    $("#replanEvery").value = String(settings.cut_every_beats ?? 2);
+    setCutChoice($("#replanCut"), settings);
+    $("#replanOrder").value = settings.order || "chronological";
 
     setStep(2);
   };
@@ -489,10 +536,13 @@
     button.disabled = true;
     button.textContent = "Regenerez...";
     try {
+      const cut = parseCutChoice($("#replanCut").value);
       const settings = {
         ...(state.project.settings || {}),
         target_duration: num($("#replanTarget").value, 60),
-        cut_every_beats: Math.round(num($("#replanEvery").value, 2)),
+        cut_mode: cut.cut_mode,
+        cut_every_beats: cut.cut_every_beats,
+        order: $("#replanOrder").value,
       };
       const project = await postJson(`/api/projects/${encodeURIComponent(state.project.id)}/replan`, {
         settings,
@@ -602,7 +652,7 @@
 
     $("#renderTitle").textContent = plan.project?.name || "Randare finalizată";
     $("#renderSubtitle").textContent = report.ok
-      ? "MP4 verificat: tăieturi pe bătaie, audio normalizat, durată exactă."
+      ? "MP4 verificat: tăieturi pe ritm, audio normalizat, durată exactă."
       : "MP4 generat, dar verificarea a semnalat problemele de mai jos.";
 
     const video = $("#resultVideo");
@@ -613,7 +663,7 @@
     const stats = [
       ["DURATĂ", fmtDur(timeline.duration)],
       ["VOLUM", measured.loudness_lufs != null ? `${Number(measured.loudness_lufs).toFixed(1)} LUFS` : "—"],
-      ["TĂIETURI", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`],
+      ["TĂIETURI PE RITM", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`],
       ["MĂRIME", fmtBytes(result.size_bytes)],
       ["RANDARE", `${Number(result.elapsed_seconds || 0).toFixed(1)}s`],
       ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—"],

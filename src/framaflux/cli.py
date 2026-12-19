@@ -83,13 +83,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("-o", "--out", help="Fișierul plan JSON (implicit output/<nume>_plan.json).")
     p_plan.add_argument("--name", help="Numele proiectului (implicit numele folderului).")
     p_plan.add_argument("--target", type=float, help="Durata țintă în secunde (implicit 60).")
-    p_plan.add_argument("--every", type=int, help="Tăietură la fiecare N bătăi (implicit 2).")
+    p_plan.add_argument(
+        "--cut-mode",
+        choices=("music", "fixed"),
+        help="Mod tăieturi: music (automat după muzică, implicit) sau fixed (la fiecare N bătăi).",
+    )
+    p_plan.add_argument(
+        "--every",
+        type=int,
+        help="Tăietură la fiecare N bătăi pentru modul fixed; dacă e dat singur activează fixed.",
+    )
     p_plan.add_argument("--fade-out", type=float, help="Fade-out audio în secunde (implicit 1.5).")
     p_plan.add_argument("--lufs", type=float, help="Ținta de volum LUFS (implicit -14).")
     p_plan.add_argument("--width", type=int, help="Lățime (implicit 1920).")
     p_plan.add_argument("--height", type=int, help="Înălțime (implicit 1080).")
     p_plan.add_argument("--fps", type=int, help="Cadre pe secundă (implicit 30).")
-    p_plan.add_argument("--order", help="Ordinea clipurilor (implicit folder).")
+    p_plan.add_argument(
+        "--order",
+        choices=("chronological", "folder"),
+        help="Ordinea clipurilor: chronological după data filmării (implicit) sau folder.",
+    )
     p_plan.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
 
     p_render = _sub(commands, "render", "Randează un plan JSON în MP4 (FFmpeg).")
@@ -160,8 +173,12 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     if args.target is not None:
         cfg["timeline"]["target_duration"] = args.target
+    if args.cut_mode is not None:
+        cfg["timeline"]["cut_mode"] = args.cut_mode
     if args.every is not None:
         cfg["timeline"]["cut_every_beats"] = args.every
+        if args.cut_mode is None:
+            cfg["timeline"]["cut_mode"] = "fixed"
     if args.order is not None:
         cfg["timeline"]["order"] = args.order
     if args.fade_out is not None:
@@ -177,10 +194,19 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     if args.name:
         cfg["project"]["name"] = args.name
 
-    brand.emit("  " + brand.muted("› Scanare clipuri..."))
+    brand.emit("  " + brand.muted("› Scanare clipuri și analiza cadrelor interesante..."))
     scan = scan_folder(args.folder)
-    brand.emit("  " + brand.gold("✓") + " " + brand.cream(f"{scan['clip_count']} clipuri scanate"))
-    brand.emit("  " + brand.muted("› Analiză ritm..."))
+    highlighted = int(scan.get("highlighted_clips") or 0)
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream(
+            f"{scan['clip_count']} clipuri scanate · {highlighted} analizate pentru "
+            "momentele interesante"
+        )
+    )
+    brand.emit("  " + brand.muted("› Analiză ritm, accente și schimbări muzicale..."))
     beat_data = analyze_beats(args.music)
     bpm_text = f"{beat_data['bpm']:.1f}"
     brand.emit(

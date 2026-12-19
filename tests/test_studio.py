@@ -23,7 +23,9 @@ from framaflux.studio import server as studio_server
 SETTINGS = {
     "name": "Studio Test",
     "target_duration": 10,
+    "cut_mode": "music",
     "cut_every_beats": 2,
+    "order": "chronological",
     "width": 1280,
     "height": 720,
     "fps": 30,
@@ -231,6 +233,7 @@ def test_local_project_plan_replan_render_verify(client: TestClient, tmp_path: P
     assert plan["project"]["name"] == "Studio Test"
     assert plan["project"]["width"] == 1280
     assert 9.0 <= plan["timeline"]["duration"] <= 11.0
+    assert plan["diagnostics"]["used_cut_mode"] == "music"
     assert plan["diagnostics"]["cuts_on_beat"] == plan["diagnostics"]["cuts"]
 
     plan_download = client.get(f"/api/projects/{project_id}/plan")
@@ -279,6 +282,28 @@ def test_local_project_plan_replan_render_verify(client: TestClient, tmp_path: P
     report = client.get(state["verify_url"])
     assert report.status_code == 200
     assert report.json()["ok"] is True
+
+
+def test_local_project_fixed_mode_and_order_are_configurable(
+    client: TestClient, tmp_path: Path
+) -> None:
+    folder, music = _make_sources(tmp_path)
+    settings = {**SETTINGS, "cut_mode": "fixed", "cut_every_beats": 4, "order": "folder"}
+    response = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": settings},
+    )
+    assert response.status_code == 200, response.text
+    project = response.json()
+    plan = project["plan"]
+    assert project["settings"]["cut_mode"] == "fixed"
+    assert project["settings"]["cut_every_beats"] == 4
+    assert project["settings"]["order"] == "folder"
+    assert plan["timeline"]["cut_mode"] == "fixed"
+    assert plan["timeline"]["cut_every_beats"] == 4
+    assert plan["timeline"]["order"] == "folder"
+    assert plan["diagnostics"]["used_cut_mode"] == "fixed"
+    assert plan["diagnostics"]["cut_fallback"] is False
 
 
 def test_unknown_and_malformed_project_ids_return_404(client: TestClient) -> None:

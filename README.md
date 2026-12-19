@@ -23,13 +23,21 @@
 
 FramaFlux transformă un folder cu 30–40 de clipuri scurte și o piesă într-un
 montaj de aproximativ **60 de secunde**, cu tăieturi sincronizate pe ritmul
-muzicii. Totul rulează local, originalele rămân neatinse, iar rezultatul poate fi
-predat mai departe în Premiere Pro.
+muzicii. Ritmul tăieturilor este ales din muzică (accente, schimbări de notă și
+energie), fiecare clip intră pe porțiunea lui cea mai interesantă, iar ordinea
+urmează ora reală a filmării. Totul rulează local, originalele rămân neatinse,
+iar rezultatul poate fi predat mai departe în Premiere Pro.
 
 - **Local-first** — fără upload, fără cloud în MVP, fără chei API.
 - **Determinist** — planul de montaj este un JSON editabil; același input produce
   același rezultat.
-- **Ritmat** — tăieturile cad pe bătaie, nu pe aproximări.
+- **Ritmat de muzică** — fiecare tăietură cade pe o bătaie; intervalele (2–8
+  bătăi) sunt alese după accent, schimbările muzicale și energie, nu după o
+  grilă fixă. Modul fix (`--cut-mode fixed --every N`) rămâne disponibil.
+- **Cadre alese** — fiecare clip este analizat, iar planul folosește fereastra
+  cea mai interesantă, ferită de începutul și finalul clipului.
+- **Ordine cronologică** — clipurile sunt așezate după ora filmării din
+  metadate (fallback: ordinea din folder), ca să reflecte povestea reală.
 - **Controlat din chat** — un skill OpenCode rulează pipeline-ul și îți arată
   planul înainte de randare.
 - **Predare profesională** — export FCP7 XML pentru Premiere Pro 2019.
@@ -41,7 +49,7 @@ predat mai departe în Premiere Pro.
 | Etapă | Ce livrăm | Status |
 |---|---|---|
 | **E0** | Repo, schelet Python, `doctor`, identitate vizuală | ✅ Finalizat |
-| **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Cod gata · testat pe clipuri sintetice · urmează demo-ul pe clipurile tale |
+| **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Cod gata · plan real „Colindători SC 96” generat (40 clipuri, 39/39 tăieturi pe ritm) · randarea demo-ului în așteptare |
 | **E1.5** | **FramaFlux Studio** — interfață web locală + API REST | ✅ Funcțională în browser · `framaflux studio` |
 | **E2** | Export timeline Premiere (FCP7 XML) | ⚪ Următorul |
 | **E3** | Comenzi din chat + raport de plan | ⚪ Planificat |
@@ -49,10 +57,12 @@ predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
 | **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
 
-**Verificat local:** 33 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
-pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie) și
-fluxul complet din Studio (plan → randare → verificare din browser).
-**În așteptare:** folderul cu filmările reale și piesa aleasă pentru demo-ul de ~60 s.
+**Verificat local:** 46 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
+alegerea automată a ritmului după muzică, selecția cadrelor interesante, ordinea
+cronologică după metadate și fluxul complet din Studio (plan → randare → verificare
+din browser).
+**În așteptare:** aprobarea planului real pentru randarea demo-ului de ~60 s.
 
 **Site public:** <https://framaflux.github.io/framaflux/> · **Repo:** public din 20 dec 2026.
 
@@ -65,8 +75,7 @@ framaflux studio
 ```
 
 Se deschide în browser la `http://127.0.0.1:8765/` o interfață black & gold, în
-trei pași: **Surse** (folder local sau încărcare) → **Plan** (tabelul tăieturilor
-pe bătaie, cu posibilitatea de a regenera planul) → **Randare** (progres, player
+trei pași: **Surse** (folder local sau încărcare) → **Plan** (tabelul tăieturilor alese după muzică, cu posibilitatea de a regenera planul) → **Randare** (progres, player
 video, descărcare MP4 și verificările automate). Totul rulează pe calculatorul
 tău; clipurile nu pleacă nicăieri în modul local. În pasul **Surse**, lipește
 folderul cu clipuri; câmpul **Piesa audio** poate rămâne gol (se folosește
@@ -106,9 +115,14 @@ clipuri + muzică
                                               export XML (Premiere, E2)
 ```
 
-1. **Scan** — metadata fiecărui clip: durată, rezoluție, fps, rotație, audio.
-2. **Beats** — BPM, grid de bătaie, energie pe bătaie.
-3. **Plan** — ce clip, ce porțiune, la ce bătaie; plan JSON editabil, cu tăieturi pe grid-ul de cadre.
+1. **Scan** — metadata fiecărui clip (durată, rezoluție, fps, rotație, audio,
+   ora filmării din metadate) și un scor de interes pentru fiecare moment.
+2. **Beats** — BPM, grid de bătaie, energie, accente și schimbări muzicale pe
+   fiecare bătaie.
+3. **Plan** — ce clip, ce porțiune și la ce bătaie se taie; tăieturile sunt
+   alese automat după muzică (intervale variate 2–8 bătăi), ferestrele din
+   clipuri evită începutul/finalul, iar ordinea este cronologică după ora
+   filmării. Plan JSON editabil, cu tăieturi pe grid-ul de cadre.
 4. **Render** — tăiere, scalare/crop 16:9, concatenare, loudnorm în două trepte, fade-out, -14 LUFS.
 5. **Verify** — ffprobe + măsurare EBU R128: durată, rezoluție, fps, audio, volum, tăieturi pe bătaie.
 6. **Export** — opțional, timeline XML pentru Premiere 2019 (etapa E2).
@@ -174,7 +188,9 @@ Opțiuni utile la `plan`:
 | Opțiune | Implicit | Rol |
 |---|---|---|
 | `--target 60` | 60 s | Durata țintă |
-| `--every 2` | 2 | Tăietură la fiecare N bătăi |
+| `--cut-mode music` | `music` | Ritm automat după muzică (accente, schimbări, energie) |
+| `--cut-mode fixed --every 2` | 2 bătăi | Ritm fix, la fiecare N bătăi (alternativă) |
+| `--order chronological` | `chronological` | Ordine după ora filmării din metadate; fallback `folder` |
 | `--fade-out 1.5` | 1.5 s | Fade-out pentru soundtrack |
 | `--lufs -14` | -14 LUFS | Ținta de volum |
 | `--width 1920 --height 1080 --fps 30` | 1920×1080, 30 fps | Formatul de ieșire |
@@ -185,10 +201,12 @@ Opțiuni utile la `plan`:
 Randarea scrie în `output/` (ignorat de Git) atât MP4-ul, cât și raportul
 `*.verify.json`. Originalele nu sunt modificate niciodată.
 
-> **Notă:** pentru 30–40 de clipuri și 60 s, la 120 BPM tăietura la 2 bătăi
-> înseamnă segmente de ~1 s; dacă numărul de segmente depășește numărul de
-> clipuri, planul le reia în ordinea folderului, din porțiuni diferite.
-> Cu `--every 4` segmentele devin ~2 s și clipurile se folosesc o singură dată.
+> **Notă:** în modul implicit `music`, planul alege tăieturile cu cel mai mult
+> sens muzical (accente, schimbări de notă/ritm, energie) și păstrează fiecare
+> segment între 0,5 și 5 s; ritmul rezultat este variat, nu o grilă fixă. Dacă
+> numărul de segmente depășește numărul de clipuri, planul reia clipurile din
+> porțiuni interesante încă nefolosite. Pentru ritm uniform, folosește
+> `--cut-mode fixed --every 4` (sau doar `--every 4`).
 
 ---
 
@@ -211,6 +229,8 @@ doar în acest proiect. Exemple de comenzi:
 ```text
 framaflux/
 ├─ src/framaflux/          # CLI, doctor, brand, pipeline (scan/beats/plan/render/verify)
+│  ├─ cuts.py              # selecția tăieturilor după muzică (programare dinamică)
+│  ├─ highlights.py        # analiza cadrelor interesante din fiecare clip
 │  └─ studio/              # FramaFlux Studio: FastAPI + static/ (HTML, CSS, JS)
 ├─ .opencode/skills/       # skill-uri locale proiectului
 ├─ assets/                 # banner și identitate vizuală

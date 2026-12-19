@@ -72,8 +72,11 @@ ca lumină.
 ## 4. Ce livrăm
 
 ### 4.1. În scope — MVP
-- Scanarea automată a clipurilor (durată, rezoluție, fps, rotație, audio).
-- Analiza piesei: BPM, bătaie, energie, secțiuni.
+- Scanarea automată a clipurilor (durată, rezoluție, fps, rotație, audio, ora filmării din metadate).
+- Analiza piesei: BPM, bătaie, energie, accente, schimbări de notă/ritm.
+- Alegerea automată a momentelor de tăietură după muzică (intervale variate 2–8 bătăi, nu grilă fixă).
+- Analiza fiecărui clip pentru fereastra cea mai interesantă, ferită de început și final.
+- Așezarea clipurilor în ordine cronologică după ora filmării (fallback: ordinea din folder).
 - Generarea unui plan de montaj editabil (fișier JSON).
 - Randarea montajului cu tăieturi pe ritm, fără efecte.
 - Adăugarea coloanei sonore, fade-out și normalizare de volum.
@@ -113,12 +116,12 @@ ca lumină.
 ```
 
 1. **Input** — folderul cu clipuri și fișierul audio.
-2. **Scan** — extragem metadatele fiecărui clip.
-3. **Beats** — detectăm bătaile și energia piesei.
-4. **Plan** — decidem ce clip intră, ce porțiune și la ce bătaie se taie.
+2. **Scan** — extragem metadatele fiecărui clip (inclusiv ora filmării) și analizăm cadrele pentru interes.
+3. **Beats** — detectăm bătaile, accentele, schimbările muzicale și energia piesei.
+4. **Plan** — alegem automat tăieturile după muzică, cea mai interesantă porțiune din fiecare clip și ordinea cronologică după ora filmării.
 5. **Aprobare** — planul poate fi citit și modificat înainte de randare.
 6. **Render** — FFmpeg taie, concatenă, montează audio și normalizează.
-7. **Verify** — verificăm durata, rezoluția, audio și alinierea tăieturilor.
+7. **Verify** — verificăm durata, rezoluția, audio și alinierea tăieturilor pe ritm.
 8. **Export** — opțional, timeline XML pentru Premiere.
 
 ---
@@ -235,7 +238,8 @@ ca lumină.
 
 ## 10. Calitate și testare
 
-- **Teste unitare** pentru planificare: aliniere pe bătaie, durată totală, evitarea repetării aceluiași clip.
+- **Teste unitare** pentru planificare: tăieturi pe bătaie, ritm variat ales după muzică (programare dinamică), selecția ferestrelor interesante, ordine cronologică după metadate, durată totală, refolosirea clipurilor din porțiuni diferite.
+- **46 de teste** automate (unitare + integrare pipeline + Studio API) trec în acest moment.
 - **Test de integrare** cu clipuri sintetice (bare de culoare + metronom), fără media cu drepturi.
 - **Verificare automată** a output-ului cu ffprobe: durată, rezoluție, fps, audio, loudness.
 - **`--dry-run`** pentru a vedea planul fără randare.
@@ -275,6 +279,8 @@ framaflux/
 │  ├─ brand.py
 │  ├─ scan.py
 │  ├─ beats.py
+│  ├─ cuts.py
+│  ├─ highlights.py
 │  ├─ plan.py
 │  ├─ render.py
 │  ├─ premiere.py
@@ -321,8 +327,8 @@ framaflux/
 | Cont GitHub | Același cont | Alt cont/organizație |
 | Format | 16:9, 1080p | 9:16 vertical |
 | Durată | 60 s (55–65) | altă durată |
-| Ritm | Tăietură la 2 bătăi | fiecare bătaie / pe energie |
-| Ordine clipuri | Ordinea din folder | selecție automată după energie |
+| Ritm | Tăieturi alese automat după muzică (accente, schimbări, energie; 2–8 bătăi) | ritm fix la fiecare N bătăi |
+| Ordine clipuri | Cronologică după ora filmării din metadate | ordinea din folder |
 | Subtitrări | Doar dacă există voce | titluri/text pe ecran |
 | Premiere | Export XML, rămâne 2019 | upgrade + MCP |
 | Skill-uri | Locale proiectului | globale |
@@ -336,9 +342,9 @@ framaflux/
 3. ~~Implementez pipeline-ul E1.~~ ✅ `scan`, `beats`, `plan`, `render`, `verify`.
 4. ~~Construiesc interfața web locală.~~ ✅ `framaflux studio` — flux complet din browser, testat end-to-end pe material sintetic.
 5. ~~De confirmat vizibilitatea GitHub.~~ ✅ 20 dec 2026: repo public, GitHub Pages activ la <https://framaflux.github.io/framaflux/>.
-6. **Primești de la tine:** calea folderului cu cele 30–40 de clipuri și a piesei audio.
-7. Rulez `plan` pe materialul real (sau îl încarci direct în Studio), îți arăt planul (durată, BPM, tăieturi pe bătaie, refolosiri) și îl aprobi.
-8. Rulez `render` + `verify`; obținem primul MP4 de ~60 s din clipurile tale.
+6. ~~Primești folderul cu clipurile și piesa audio.~~ ✅ Folder real „Colindători SC 96” (40 clipuri + piesă).
+7. ~~Rulez `plan` pe materialul real, îți arăt planul și îl aprobi.~~ ✅ Plan generat: 61,3 s, 143,6 BPM, 40 segmente, 39/39 tăieturi pe ritm (2–8 bătăi), 40/40 clipuri analizate, ordine cronologică; urmează aprobarea pentru randare.
+8. Rulez `render` + `verify` după aprobare; obținem primul MP4 de ~60 s din clipurile tale.
 9. Abia după acceptarea demo-ului real trecem la E2 (export Premiere), apoi subtitrări/efecte și cloud-ul `framaflux.ro`.
 
 ---

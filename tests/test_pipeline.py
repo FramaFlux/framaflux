@@ -82,23 +82,36 @@ def test_full_pipeline_from_folder_to_verified_mp4(tmp_path: Path) -> None:
     scan = scan_folder(clips)
     assert [c["file"] for c in scan["clips"]] == ["clip1.mp4", "clip2.mp4", "clip10.mp4"]
     assert scan["clips"][1]["width"] == 240 and scan["clips"][1]["height"] == 320
+    assert scan["highlighted_clips"] == 3
+    for clip in scan["clips"]:
+        curve = clip["highlights"]
+        assert isinstance(curve, dict)
+        assert curve["fps"] == 4.0
+        assert curve["frame_count"] >= 8
+        assert curve["scores"]
 
     from framaflux.beats import analyze_beats
 
     beat_data = analyze_beats(music)
     assert 90 <= beat_data["bpm"] <= 150
     assert len(beat_data["beats"]) >= 10
+    for key in ("beat_energy", "beat_onset", "beat_peak", "beat_novelty"):
+        assert len(beat_data[key]) == len(beat_data["beats"])
+        assert all(value >= 0.0 for value in beat_data[key])
 
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["project"].update({"width": 320, "height": 180, "fps": 24})
-    cfg["timeline"].update(
-        {"target_duration": 4.0, "cut_every_beats": 2, "duration_tolerance": 1.5}
-    )
+    cfg["timeline"].update({"target_duration": 4.0, "duration_tolerance": 1.5})
     plan = build_plan(scan, beat_data, cfg, name="Synthetic Demo")
     validate_plan(plan)
     assert 2.5 <= plan["timeline"]["duration"] <= 5.5
     assert plan["project"]["slug"] == "synthetic-demo"
+    assert plan["diagnostics"]["used_cut_mode"] == "music"
     assert plan["diagnostics"]["cuts_on_beat"] == plan["diagnostics"]["cuts"]
+    assert plan["diagnostics"]["highlighted_clips"] == 3
+    for seg in plan["segments"]:
+        assert seg["source_interest"] is not None
+        assert 0.0 < seg["source_in"] < seg["source_out"] < seg["clip_duration"]
 
     out = tmp_path / "out" / "synthetic.mp4"
     result = render_plan(plan, out)

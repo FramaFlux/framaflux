@@ -8,8 +8,9 @@
   },
   "timeline": {
     "target_duration": 60.0,
+    "cut_mode": "music",
     "cut_every_beats": 2,
-    "order": "folder",
+    "order": "chronological",
     "min_clip_seconds": 0.5,
     "max_clip_seconds": 5.0,
     "duration_tolerance": 5.0

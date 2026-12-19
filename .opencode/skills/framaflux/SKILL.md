@@ -20,8 +20,9 @@ timeline.
    `*.wav`, `*.mp3` are ignored on purpose.
 3. Never modify the user's source clips. Write only to `output/` (or a path the
    user explicitly chooses).
-4. Before rendering, show the plan (segments, duration, cut count, beat
-   alignment, warnings) and ask for approval.
+4. Before rendering, show the plan (segments, duration, cut count, adaptive
+   rhythm/spacing, beat alignment, clip order, highlight interest, warnings)
+   and ask for approval.
 5. Keep the brand: black stage, gold light, uppercase wordmark, tagline
    `Edit video at the speed of thought!`. User-facing text in Romanian.
 6. Use the project venv: `.venv\Scripts\framaflux.exe` on Windows,
@@ -47,9 +48,11 @@ pipeline through a REST API (`/api/health`, `/api/defaults`,
 Project state lives in `studio_data/` (ignored by Git). `--mode cloud` disables
 local folder access; it is the switch the future framaflux.ro deployment uses.
 
-`plan` options: `--target 60`, `--every 2`, `--fade-out 1.5`, `--lufs -14`,
-`--width 1920`, `--height 1080`, `--fps 30`, `--order folder`, `--name "..."`,
-`--out output/plan.json`, `--config file.json`.
+`plan` options: `--target 60`, `--cut-mode music|fixed` (default `music`),
+`--every N` (fixed-mode spacing, default 2; passing it alone switches to
+`fixed`), `--fade-out 1.5`, `--lufs -14`, `--width 1920`, `--height 1080`,
+`--fps 30`, `--order chronological|folder` (default `chronological`),
+`--name "..."`, `--out output/plan.json`, `--config file.json`.
 `render` options: `-o output/custom.mp4`, `--no-verify`.
 
 Planned (next stage, E2):
@@ -61,17 +64,36 @@ framaflux export-premiere <plan.json>              # FCP7 XML for Premiere 2019
 ## How the pipeline works
 
 1. `scan` — ffprobe metadata per clip: duration, display resolution (rotation
-   applied), fps, video/audio codecs, has_audio. Natural filename order
-   (`clip2` before `clip10`).
-2. `beats` — librosa BPM, beat grid, normalized per-beat energy. Falls back to
-   a uniform 120 BPM grid if no beats are detected.
+   applied), fps, video/audio codecs, has_audio, plus the recording timestamp
+   from container tags (`creation_time`, `com.apple.quicktime.creationdate`,
+   etc.; stored as UTC `recorded_at`). A tiny 64×36 @ 4 fps FFmpeg proxy is
+   decoded per clip to score motion, sharpness, exposure and colorfulness into
+   a 0..1 `highlights` interest curve. Natural filename order (`clip2` before
+   `clip10`) is kept as scan/folder order.
+2. `beats` — librosa BPM, beat grid, normalized per-beat energy plus onset
+   strength, onset peak and novelty (chroma/MFCC/centroid/loudness change
+   before vs after each beat). Falls back to a uniform 120 BPM grid if no beats
+   are detected.
 3. `plan` — builds `output/<slug>_plan.json`:
-   - first cut at the first beat at least `min_clip_seconds` (0.5 s) after start;
-   - cuts every N beats; final boundary is the beat closest to the target inside
-     `target ± duration_tolerance` (default 60 ± 5 s), clamped to the soundtrack;
-   - clips are assigned cyclically in folder order; each reuse picks a different
-     deterministic in-point (golden-ratio sequence seeded by filename);
-   - everything snaps to the frame grid of the project fps.
+   - default `cut_mode: "music"`: a dynamic program picks the cut beats with
+     the highest musical salience (0.40 onset + 0.20 peak + 0.30 novelty +
+     0.10 energy) while keeping every segment within bounds (default
+     0.5–5.0 s), respecting each assigned clip's duration, and landing the end
+     beat inside `target ± duration_tolerance` (60 ± 5 s). Spacing is
+     irregular (roughly 2–8 beats) and driven by the song; if no valid music
+     selection exists it falls back to fixed spacing and records a warning.
+   - `cut_mode: "fixed"` (or `--every N`) keeps the uniform every-N-beats grid
+     with the end beat closest to the target.
+   - clip order defaults to `chronological` by `recorded_at_ts`; untimed clips
+     go last in folder order with a warning, and if no clip has a timestamp it
+     falls back to folder order. `order: "folder"` preserves folder order.
+   - clips are assigned cyclically in that order; each use picks the
+     highest-scoring highlight window inside the clip that stays away from the
+     opening/closing edges (`max(0.35 s, 8% duration)`, limited by slack);
+     reusing a clip prefers the next-best unused in-point.
+   - everything snaps to the frame grid of the project fps; `source_interest`,
+     `cut_reason`, spacing and order diagnostics are stored on each segment
+     and in `diagnostics`.
    The JSON is the single source of truth (project, timeline, audio, render
    settings, segments, diagnostics). Never edit source clips to change a plan.
 4. `studio` — FastAPI serves `src/framaflux/studio/static/` (black & gold
@@ -100,8 +122,9 @@ framaflux export-premiere <plan.json>              # FCP7 XML for Premiere 2019
 |---|---|
 | Aspect / resolution | 16:9, 1920×1080, 30 fps |
 | Target duration | 60 s (accept 55–65 s) |
-| Cut rhythm | every 2 beats |
-| Clip order | folder order, cyclic if more segments than clips |
+| Cut rhythm | `music`: automatic music-driven cuts, ~2–8 beats (fallback `fixed` every 2 beats) |
+| Clip order | `chronological` by recording timestamp; fallback folder order |
+| Highlight windows | best-interest window inside margins (no clip openings/endings) |
 | Segment bounds (plan warnings) | 0.5–5.0 s |
 | Loudness | -14 LUFS (tolerance ±1.5 LU) |
 | Audio fade-out | 1.5 s |
@@ -118,14 +141,18 @@ Ask before changing them globally; per-run CLI flags are fine.
    `framaflux doctor`. If `librosa` is missing, install `.[beats]`.
 2. Ask the user for (or confirm) the clip folder and soundtrack path. Run
    `framaflux scan` if the folder looks suspicious (wrong files, vertical clips).
-3. Run `framaflux plan`. Read the printed plan and warnings. If BPM is
-   double/half-time or clip reuse is high (e.g. 60 segments from 35 clips at
-   120 BPM), explain the trade-off of `--every 4` (~2 s segments, each clip
-   once) versus `--every 2` (~1 s segments, some clips reused from different
-   in-points) and let the user choose.
-4. Show the user the plan summary and the plan JSON path, wait for approval.
-   For changes: re-run `plan` with options or edit the JSON segments, then
-   `render` again. Never touch source clips.
+3. Run `framaflux plan`. Read the printed plan and warnings. The default
+   `music` mode normally yields a varied rhythm (e.g. 40 clips → ~40 segments
+   on a 60 s song, no reuse). Explain that irregular spacing / reason labels
+   (`accent`, `schimbare`, `bătaie`) are intentional, not a bug. If the user
+   wants a uniform grid, use `--cut-mode fixed --every 4` (~2 s segments) or
+   `--every 2` (~1 s segments, some clips reused from different highlight
+   windows). Use `--order folder` only if the user prefers folder order over
+   recording time (e.g. clips lack capture timestamps).
+4. Show the user the plan summary (duration, BPM, segments, cuts on beat,
+   spacing range, average interest, clip order, warnings) and the plan JSON
+   path, wait for approval. For changes: re-run `plan` with options or edit the
+   JSON segments, then `render` again. Never touch source clips.
 5. Run `framaflux render "<plan>"` — or suggest the user open `framaflux studio`
    and upload/point to the same sources if they prefer clicking through.
    Report exit status, output path, elapsed time, size, and the verify summary.
@@ -156,4 +183,4 @@ Be concise and concrete. Use a small table for the plan if the user asks to see
 segments (otherwise the summary line plus warnings is enough) and finish with a
 one-line result such as:
 
-> `output/demo_60s.mp4` · 60.2 s · 1920×1080 · 30 fps · -14.0 LUFS · 59 tăieturi, 59 pe bătaie · toate verificările au trecut.
+> `output/demo_60s.mp4` · 60.2 s · 1920×1080 · 30 fps · -14.0 LUFS · 59 tăieturi, toate pe ritm (2–8 bătăi după muzică) · toate verificările au trecut.

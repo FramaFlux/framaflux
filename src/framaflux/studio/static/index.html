@@ -124,7 +124,7 @@
               <label class="field">
                 <span class="field-label">Folderul cu clipuri</span>
                 <input id="folderPath" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Users\super.man\Desktop\clipuri" />
-                <span class="field-hint">30–40 de clipuri video, în ordinea dorită (numele fișierelor).</span>
+                <span class="field-hint">30–40 de clipuri video. Implicit, planul le așază cronologic după ora filmării din metadate.</span>
               </label>
               <label class="field">
                 <span class="field-label">Piesa audio</span>
@@ -186,15 +186,24 @@
                 </div>
               </label>
               <label class="field">
-                <span class="field-label">Tăietură la</span>
-                <select id="cutEvery">
-                  <option value="1">fiecare bătaie</option>
-                  <option value="2" selected>2 bătăi</option>
-                  <option value="4">4 bătăi</option>
-                  <option value="8">8 bătăi</option>
+                <span class="field-label">Ritmul tăieturilor</span>
+                <select id="cutMode">
+                  <option value="music" selected>Automat, după muzică (recomandat)</option>
+                  <option value="fixed-1">Fix · fiecare bătaie</option>
+                  <option value="fixed-2">Fix · la 2 bătăi</option>
+                  <option value="fixed-4">Fix · la 4 bătăi</option>
+                  <option value="fixed-8">Fix · la 8 bătăi</option>
                 </select>
               </label>
             </div>
+
+            <label class="field">
+              <span class="field-label">Ordinea clipurilor</span>
+              <select id="clipOrder">
+                <option value="chronological" selected>Cronologică, după ora filmării (recomandat)</option>
+                <option value="folder">Cum sunt în folder</option>
+              </select>
+            </label>
 
             <label class="field">
               <span class="field-label">Format</span>
@@ -234,9 +243,9 @@
         </div>
 
         <div class="mini-features">
-          <span><strong>01</strong> Scanare ffprobe</span>
-          <span><strong>02</strong> BPM + grid de bătaie</span>
-          <span><strong>03</strong> Plan JSON editabil</span>
+          <span><strong>01</strong> Scanare + cadru interesant</span>
+          <span><strong>02</strong> Ritm, accent, schimbări de notă</span>
+          <span><strong>03</strong> Ordine cronologică + plan JSON</span>
           <span><strong>04</strong> MP4 verificat</span>
         </div>
       </section>
@@ -247,7 +256,7 @@
           <div>
             <p class="kicker"><span class="kicker-dot"></span> PASUL 02 · PLAN</p>
             <h1 id="planTitle">Planul tău</h1>
-            <p class="lede" id="planSubtitle">Fiecare tăietură, pe bătaie.</p>
+            <p class="lede" id="planSubtitle">Tăieturile alese de muzică. Cadrele cele mai interesante.</p>
           </div>
           <div class="head-actions">
             <button class="btn btn-ghost" id="backToSourceBtn" type="button">Surse noi</button>
@@ -276,7 +285,7 @@
                   <th>Durată</th>
                   <th>Start</th>
                   <th>Bătaie</th>
-                  <th class="center">Ritm</th>
+                  <th>Motiv</th>
                 </tr>
               </thead>
               <tbody id="planRows"></tbody>
@@ -292,7 +301,7 @@
           <div>
             <p class="card-kicker">AJUSTEAZĂ</p>
             <h2>Regenerează planul</h2>
-            <p class="muted">Schimbă ritmul sau durata fără să reîncarci clipurile.</p>
+            <p class="muted">Schimbă ritmul tăieturilor, ordinea sau durata fără să reîncarci clipurile.</p>
           </div>
           <div class="replan-controls">
             <label class="field field-compact">
@@ -303,12 +312,20 @@
               </div>
             </label>
             <label class="field field-compact">
-              <span class="field-label">Tăietură la</span>
-              <select id="replanEvery">
-                <option value="1">1 bătaie</option>
-                <option value="2">2 bătăi</option>
-                <option value="4">4 bătăi</option>
-                <option value="8">8 bătăi</option>
+              <span class="field-label">Ritmul tăieturilor</span>
+              <select id="replanCut">
+                <option value="music">Automat, după muzică</option>
+                <option value="fixed-1">Fix · fiecare bătaie</option>
+                <option value="fixed-2">Fix · la 2 bătăi</option>
+                <option value="fixed-4">Fix · la 4 bătăi</option>
+                <option value="fixed-8">Fix · la 8 bătăi</option>
+              </select>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Ordine</span>
+              <select id="replanOrder">
+                <option value="chronological">Cronologică după filmare</option>
+                <option value="folder">Ordinea din folder</option>
               </select>
             </label>
             <button class="btn btn-ghost" id="replanBtn" type="button">Regenerează</button>

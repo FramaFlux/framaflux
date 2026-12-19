@@ -20,11 +20,15 @@ def test_load_config_merges_nested_overrides(tmp_path: Path) -> None:
     )
     cfg = load_config(override)
     assert cfg["timeline"]["target_duration"] == 45
+    assert cfg["timeline"]["cut_mode"] == "music"
     assert cfg["timeline"]["cut_every_beats"] == 2
+    assert cfg["timeline"]["order"] == "chronological"
     assert cfg["project"]["fps"] == 24
     assert cfg["project"]["width"] == 1920
     # Defaults are not mutated by loading.
     assert DEFAULT_CONFIG["timeline"]["target_duration"] == 60.0
+    assert DEFAULT_CONFIG["timeline"]["cut_mode"] == "music"
+    assert DEFAULT_CONFIG["timeline"]["order"] == "chronological"
 
 
 def test_load_config_rejects_missing_or_invalid(tmp_path: Path) -> None:

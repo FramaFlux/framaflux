@@ -5,37 +5,53 @@ import pytest
 from framaflux.config import DEFAULT_CONFIG
 from framaflux.errors import FramaFluxError
 from framaflux.plan import build_plan, slugify
+from framaflux.scan import parse_recorded_at
 
 
-def make_scan(durations: list[float], folder: str = r"C:\media\clips") -> dict:
-    return {
-        "folder": folder,
-        "clip_count": len(durations),
-        "clips": [
-            {
-                "file": f"clip{i + 1:02d}.mp4",
-                "path": folder + rf"\clip{i + 1:02d}.mp4",
-                "duration": d,
-                "width": 1920,
-                "height": 1080,
-                "fps": 30.0,
-                "rotation": 0,
-                "video_codec": "h264",
-                "pix_fmt": "yuv420p",
-                "has_audio": False,
-                "audio_codec": "",
-            }
-            for i, d in enumerate(durations)
-        ],
-    }
+def make_scan(
+    durations: list[float],
+    folder: str = r"C:\media\clips",
+    recorded: list[str | None] | None = None,
+    highlights: list[dict | None] | None = None,
+) -> dict:
+    clips = []
+    for i, d in enumerate(durations):
+        recorded_at = recorded[i] if recorded and i < len(recorded) else None
+        clip = {
+            "file": f"clip{i + 1:02d}.mp4",
+            "path": folder + rf"\clip{i + 1:02d}.mp4",
+            "duration": d,
+            "width": 1920,
+            "height": 1080,
+            "fps": 30.0,
+            "rotation": 0,
+            "video_codec": "h264",
+            "pix_fmt": "yuv420p",
+            "has_audio": False,
+            "audio_codec": "",
+        }
+        if recorded_at is not None:
+            parsed = parse_recorded_at(recorded_at)
+            assert parsed is not None
+            clip["recorded_at"], clip["recorded_at_ts"] = parsed
+        if highlights and i < len(highlights) and highlights[i] is not None:
+            clip["highlights"] = highlights[i]
+        clips.append(clip)
+    return {"folder": folder, "clip_count": len(clips), "clips": clips}
 
 
-def make_beats(interval: float, total: float, start: float = 0.5) -> dict:
+def make_beats(
+    interval: float,
+    total: float,
+    start: float = 0.5,
+    accents: set[int] | None = None,
+) -> dict:
     beats: list[float] = []
     t = start
     while t <= total + 1e-9:
         beats.append(round(t, 4))
         t += interval
+    accent = accents or set()
     return {
         "file": r"C:\media\music.wav",
         "duration": total,
@@ -43,15 +59,25 @@ def make_beats(interval: float, total: float, start: float = 0.5) -> dict:
         "bpm": round(60.0 / interval, 2),
         "beat_count": len(beats),
         "beats": beats,
-        "beat_energy": [0.5] * len(beats),
+        "beat_energy": [1.0 if i in accent else 0.4 for i in range(len(beats))],
+        "beat_onset": [1.0 if i in accent else 0.1 for i in range(len(beats))],
+        "beat_peak": [1.0 if i in accent else 0.1 for i in range(len(beats))],
+        "beat_novelty": [1.0 if i in accent else 0.2 for i in range(len(beats))],
         "warnings": [],
     }
 
 
-def base_cfg(target: float = 10.0, every: int = 2, tolerance: float = 1.0) -> dict:
+def base_cfg(
+    target: float = 10.0,
+    every: int = 2,
+    tolerance: float = 1.0,
+    cut_mode: str = "fixed",
+) -> dict:
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["timeline"]["target_duration"] = target
+    cfg["timeline"]["cut_mode"] = cut_mode
     cfg["timeline"]["cut_every_beats"] = every
+    cfg["timeline"]["order"] = "folder"
     cfg["timeline"]["duration_tolerance"] = tolerance
     cfg["timeline"]["min_clip_seconds"] = 0.5
     cfg["timeline"]["max_clip_seconds"] = 5.0
@@ -149,7 +175,14 @@ def test_short_soundtrack_produces_warning_instead_of_crash() -> None:
 def test_unknown_order_is_rejected() -> None:
     cfg = base_cfg()
     cfg["timeline"]["order"] = "energy"
-    with pytest.raises(FramaFluxError, match="ordinea"):
+    with pytest.raises(FramaFluxError, match="(?i)ordinea"):
+        build_plan(make_scan([6.0]), make_beats(0.5, 20.0), cfg)
+
+
+def test_unknown_cut_mode_is_rejected() -> None:
+    cfg = base_cfg()
+    cfg["timeline"]["cut_mode"] = "random"
+    with pytest.raises(FramaFluxError, match="(?i)modul de tăiere"):
         build_plan(make_scan([6.0]), make_beats(0.5, 20.0), cfg)
 
 
@@ -157,3 +190,153 @@ def test_slugify_handles_romanian_diacritics() -> None:
     assert slugify("Filmări Vară 2026!") == "filmari-vara-2026"
     assert slugify("") == "montaj"
     assert slugify("***") == "montaj"
+
+
+def test_music_mode_picks_accented_beats_with_varied_spacing() -> None:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["timeline"].update(
+        {
+            "target_duration": 12.0,
+            "duration_tolerance": 1.5,
+            "order": "folder",
+            "min_clip_seconds": 0.5,
+            "max_clip_seconds": 5.0,
+        }
+    )
+    assert cfg["timeline"]["cut_mode"] == "music"
+    scan = make_scan([6.0, 6.5, 7.0, 6.2, 6.8, 7.0, 6.4, 6.6])
+    accents = {3, 9, 15, 21}
+    beats = make_beats(0.5, 30.0, accents=accents)
+
+    plan = build_plan(scan, beats, cfg, name="Muzică")
+    again = build_plan(scan, beats, cfg, name="Muzică")
+    assert plan == again
+
+    diag = plan["diagnostics"]
+    assert plan["timeline"]["cut_mode"] == "music"
+    assert diag["used_cut_mode"] == "music"
+    assert diag["cut_fallback"] is False
+    assert 10.5 <= plan["timeline"]["duration"] <= 13.5
+    assert diag["cuts_on_beat"] == diag["cuts"] == len(plan["segments"]) - 1
+
+    cut_indices = [seg["cut_beat_index"] for seg in plan["segments"][1:]]
+    assert accents <= set(cut_indices)
+    spacing = diag["cut_spacing_beats"]
+    assert len(spacing) == len(plan["segments"])
+    assert len(set(spacing)) >= 2
+    assert diag["cut_spacing_min"] < diag["cut_spacing_max"]
+    for seg in plan["segments"][1:]:
+        if seg["cut_beat_index"] in accents:
+            assert seg["cut_salience"] > 0.8
+            assert seg["cut_reason"] in {"accent", "schimbare", "accent + schimbare"}
+
+
+def test_music_mode_falls_back_to_fixed_when_no_end_fits_window() -> None:
+    cfg = base_cfg(target=5.0, every=2, tolerance=0.05, cut_mode="music")
+    scan = make_scan([6.0, 6.0, 6.0])
+    beats = make_beats(interval=1.0, total=10.0, start=0.5)
+    plan = build_plan(scan, beats, cfg)
+
+    diag = plan["diagnostics"]
+    assert diag["cut_mode"] == "music"
+    assert diag["used_cut_mode"] == "fixed"
+    assert diag["cut_fallback"] is True
+    assert any("rezervă" in warning for warning in diag["warnings"])
+
+
+def test_chronological_order_uses_recording_timestamps() -> None:
+    scan = make_scan(
+        [6.0, 6.0, 6.0, 6.0],
+        recorded=[
+            "2026-12-16T08:30:00Z",
+            "2026-12-16T07:59:05Z",
+            "2026-12-16T08:20:00Z",
+            "2026-12-16T08:05:00Z",
+        ],
+    )
+    cfg = base_cfg(target=10.0, every=2, tolerance=1.0)
+    cfg["timeline"]["order"] = "chronological"
+    plan = build_plan(scan, make_beats(0.5, 20.0), cfg)
+
+    expected = ["clip02.mp4", "clip04.mp4", "clip03.mp4", "clip01.mp4"]
+    assert plan["clips"]["order"] == expected
+    assert [seg["clip"] for seg in plan["segments"][:4]] == expected
+    assert plan["timeline"]["order"] == "chronological"
+    diag = plan["diagnostics"]
+    assert diag["order_requested"] == "chronological"
+    assert diag["order_used"] == "chronological"
+    assert diag["clips_with_recorded_time"] == 4
+    assert not any("dată de filmare" in warning for warning in diag["warnings"])
+
+
+def test_chronological_order_puts_untimed_clips_last_or_falls_back_to_folder() -> None:
+    cfg = base_cfg(target=10.0, every=2, tolerance=1.0)
+    cfg["timeline"]["order"] = "chronological"
+
+    partial = make_scan(
+        [6.0, 6.0, 6.0],
+        recorded=[None, "2026-12-16T08:00:00Z", "2026-12-16T07:00:00Z"],
+    )
+    plan = build_plan(partial, make_beats(0.5, 20.0), cfg)
+    assert plan["clips"]["order"] == ["clip03.mp4", "clip02.mp4", "clip01.mp4"]
+    assert plan["diagnostics"]["clips_with_recorded_time"] == 2
+    assert any("nu au dată de filmare" in warning for warning in plan["diagnostics"]["warnings"])
+
+    untimed = make_scan([6.0, 6.0])
+    fallback = build_plan(untimed, make_beats(0.5, 20.0), cfg)
+    assert fallback["clips"]["order"] == ["clip01.mp4", "clip02.mp4"]
+    assert fallback["diagnostics"]["order_used"] == "folder"
+    assert fallback["timeline"]["order"] == "folder"
+    assert any("ordinea din folder" in warning for warning in fallback["diagnostics"]["warnings"])
+
+
+def test_plan_prefers_highlighted_windows_away_from_clip_edges() -> None:
+    scores = [0.05] * 24
+    scores[6:10] = [0.55, 0.6, 0.6, 0.55]
+    scores[10:15] = [0.85, 0.95, 1.0, 0.95, 0.85]
+    scores[15:19] = [0.5, 0.45, 0.4, 0.35]
+    curve = {
+        "fps": 4.0,
+        "frame_count": 24,
+        "scores": scores,
+        "max_score": 1.0,
+        "mean_score": round(sum(scores) / len(scores), 4),
+    }
+    scan = make_scan([6.0, 6.0], highlights=[curve, curve])
+    cfg = base_cfg(target=8.0, every=2, tolerance=1.0)
+    plan = build_plan(scan, make_beats(0.5, 20.0), cfg)
+    diag = plan["diagnostics"]
+
+    assert diag["highlighted_clips"] == 2
+    assert diag["average_interest"] is not None and diag["average_interest"] >= 0.75
+    for seg in plan["segments"]:
+        assert seg["source_interest"] is not None
+        assert seg["source_in"] >= 0.4
+        assert seg["source_out"] <= seg["clip_duration"] - 0.4
+    in_points = [seg["source_in"] for seg in plan["segments"] if seg["clip"] == "clip01.mp4"]
+    assert len(in_points) >= 2
+    assert len(set(in_points)) == len(in_points)
+
+
+def test_music_mode_respects_each_clip_duration_capacity() -> None:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["timeline"].update(
+        {
+            "target_duration": 12.0,
+            "duration_tolerance": 1.5,
+            "order": "folder",
+            "min_clip_seconds": 0.5,
+            "max_clip_seconds": 5.0,
+        }
+    )
+    scan = make_scan([1.5, 6.0, 6.0, 6.0])
+    beats = make_beats(0.5, 30.0, accents={5, 11, 17, 23})
+    plan = build_plan(scan, beats, cfg)
+
+    assert plan["diagnostics"]["used_cut_mode"] == "music"
+    assert plan["diagnostics"]["cut_fallback"] is False
+    first = plan["segments"][0]
+    assert first["clip"] == "clip01.mp4"
+    assert first["duration"] <= 1.5 + 1e-6
+    for seg in plan["segments"]:
+        assert seg["duration"] <= seg["clip_duration"] + 1e-6
