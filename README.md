@@ -26,7 +26,7 @@ montaj de aproximativ **60 de secunde**, cu tăieturi sincronizate pe ritmul
 muzicii. Totul rulează local, originalele rămân neatinse, iar rezultatul poate fi
 predat mai departe în Premiere Pro.
 
-- **Local-first** — fără upload, fără cloud, fără chei API pentru MVP.
+- **Local-first** — fără upload, fără cloud în MVP, fără chei API.
 - **Determinist** — planul de montaj este un JSON editabil; același input produce
   același rezultat.
 - **Ritmat** — tăieturile cad pe bătaie, nu pe aproximări.
