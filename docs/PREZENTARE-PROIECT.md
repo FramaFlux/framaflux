@@ -3,7 +3,7 @@
 **Document:** v0.3 — plan aprobat, în execuție  
 **Data:** 19 decembrie 2026  
 **Autor:** echipa de proiect (utilizator + OpenCode)  
-**Status:** E0 finalizat · E1 implementat și testat pe material sintetic · urmează demo-ul pe clipurile reale și E2  
+**Status:** E0 finalizat · E1 implementat și testat pe material sintetic · FramaFlux Studio local funcțional · urmează demo-ul pe clipurile reale, decizia de vizibilitate GitHub și E2  
 **Repo:** <https://github.com/FramaFlux/framaflux> (privat)
 
 > **Black is the stage. Gold is the light.**  
@@ -77,6 +77,7 @@ ca lumină.
 - Generarea unui plan de montaj editabil (fișier JSON).
 - Randarea montajului cu tăieturi pe ritm, fără efecte.
 - Adăugarea coloanei sonore, fade-out și normalizare de volum.
+- Interfață web locală **FramaFlux Studio** (surse → plan → randare → verificare în browser).
 - Export opțional de timeline pentru Premiere Pro 2019.
 - Un skill de chat care rulează întregul flux.
 
@@ -86,10 +87,11 @@ ca lumină.
 - Variantă verticală 9:16 pentru TikTok/Reels.
 - Descărcare de B-roll/muzică cu yt-dlp (opțional).
 - Integrare MCP cu Premiere, dacă se face upgrade la 2020+.
+- Publicarea ca serviciu online pe `framaflux.ro`: conturi, upload, randare pe server, folosind același frontend + API în modul `cloud`.
 
 ### 4.3. În afara scope-ului (deocamdată)
 - Generare de video AI (text-to-video, avatare).
-- Randare în cloud sau colaborare în timp real.
+- Colaborare în timp real în editor.
 - Editor grafic complet cu timeline vizual.
 - Recunoaștere vizuală avansată (scene, fețe, obiecte).
 - Publicare automată pe rețele sociale.
@@ -135,16 +137,36 @@ ca lumină.
 | Subtitrări | Transcriere cu timestamps | faster-whisper | Local, română, word-level timing |
 | Efecte | Overlay-uri și animații | HyperFrames | HTML → MP4, potrivit pentru agenți |
 | Export NLE | Timeline Premiere/DaVinci | FCP7 XML (xmeml) | Compatibil cu Premiere 2019 |
-| Chat | Comenzi în limbaj natural | OpenCode skills | Flux controlat, fără UI dedicat |
+| Studio local | Interfață web + API REST | FastAPI + frontend static | Aceeași interfață merge local acum și pe `framaflux.ro` mai târziu |
+| Chat | Comenzi în limbaj natural | OpenCode skills | Flux controlat, alternativă la Studio |
 
 ### 6.2. Principii de design
-- **Local-first:** fără upload, fără chei API pentru MVP.
+- **Local-first:** fără upload, fără chei API pentru MVP; în modul `local` clipurile nu pleacă de pe calculator.
+- **Pregătit pentru cloud:** frontendul static și API-ul REST sunt separate; modul `cloud` acceptă doar upload și blochează căile locale.
 - **Determinist:** planul JSON este sursa de adevăr; aceleași inputuri produc același rezultat.
+
+### 6.3. API-ul Studio (v1)
+
+| Metodă | Rută | Rol |
+|---|---|---|
+| `GET` | `/api/health` | Stare, versiune, mod (`local`/`cloud`), FFmpeg disponibil |
+| `GET` | `/api/defaults` | Default-uri, formate predefinite, extensii acceptate |
+| `POST` | `/api/uploads` | Încarcă mai multe clipuri + piesa (multipart) |
+| `POST` | `/api/projects/local` | Creează proiect din folder local (doar modul `local`) |
+| `POST` | `/api/projects/upload` | Creează proiect din fișiere încărcate |
+| `GET` | `/api/projects` | Lista proiectelor recente |
+| `GET` | `/api/projects/{id}` | Starea proiectului (plan, progres, rezultat) |
+| `GET` | `/api/projects/{id}/plan` | Planul JSON |
+| `POST` | `/api/projects/{id}/replan` | Regenerează planul cu alte setări |
+| `POST` | `/api/projects/{id}/render` | Pornește randarea + verificarea (job în fundal) |
+| `GET` | `/api/projects/{id}/video` | Stream MP4 pentru player |
+| `GET` | `/api/projects/{id}/download` | Descarcă MP4 cu nume prietenos |
+| `GET` | `/api/projects/{id}/verify` | Raportul de verificare JSON |
 - **Separat de alte proiecte:** repo nou, folder nou, skill-uri locale proiectului.
 - **Extensibil:** fiecare etapă adaugă module fără să rescrie miezul.
 - **Verificabil:** fiecare randare are un raport de verificare.
 
-### 6.3. Mediu actual validat
+### 6.4. Mediu actual validat
 - Windows, Node.js 24.20, npm 11.19.
 - FFmpeg 9.0.2 full build, ffprobe disponibil.
 - Python 3.14.6, pip 26.1.2.
@@ -161,6 +183,7 @@ ca lumină.
 | FFmpeg (build Gyan) | GPL (build complet) | Executabil separat | Verificăm obligațiile la distribuire |
 | HyperFrames | Apache-2.0 | Efecte, subtitrări animate | Permisiv, cu atribuire |
 | librosa | ISC | Analiză audio | Permisiv |
+| FastAPI / Uvicorn | MIT / BSD | API Studio | Permisiv |
 | faster-whisper | MIT | Transcriere | Model Whisper MIT |
 | yt-dlp | Unlicense | Descărcare (opțional) | Respectăm termenii platformelor |
 | MakeMyClip/editor | MIT | Referință pentru XML/timeline | Nu copiem fără atribuire |
@@ -177,11 +200,13 @@ ca lumină.
 |---|---|---|---|
 | **E0. Setup** ✅ | Repo nou, schelet proiect, `README`, `.gitignore`, venv, `framaflux doctor` | `framaflux doctor` trece pe laptopul actual (6/6 obligatorii) | 0,5 sesiune |
 | **E1. MVP montaj pe ritm** ✅ cod | `scan`, `beats`, `plan`, `render`, `verify` | MP4 de 55–65 s, tăieturi pe bătaie, audio mixat — verificat pe clipuri sintetice; demo pe clipurile reale în așteptare | 1–2 sesiuni |
+| **E1.5. Studio local** ✅ | Interfață web black & gold + API REST (`framaflux studio`) | Flux complet din browser: surse → plan → randare → verificare, pe localhost | 1 sesiune |
 | **E2. Export Premiere** ⚪ | `export-premiere` + test de import | Timeline-ul se deschide în Premiere 2019 | 0,5–1 sesiune |
 | **E3. Chat** | Skill OpenCode + 5 comenzi | Demo end-to-end din chat | 0,5 sesiune |
 | **E4. Subtitrări** | Whisper + SRT/ASS + burn-in | Text sincronizat, diacritice românești corecte | 1 sesiune |
 | **E5. Efecte** | 3 efecte parametrizabile cu HyperFrames | Flash, zoom, titlu — aplicabile pe bătaie | 1–2 sesiuni |
-| **E6. Opțional** | Vertical 9:16, yt-dlp, MCP Premiere | Funcțional, documentat | După E5 |
+| **E6. Cloud framaflux.ro** | Conturi, upload, coadă de randare pe server, același frontend + API în mod `cloud` | Site public multi-utilizator | După E2–E5 |
+| **E7. Opțional** | Vertical 9:16, yt-dlp, MCP Premiere | Funcțional, documentat | După E5 |
 
 > Estimările sunt orientative și depind de calitatea clipurilor, de piesa aleasă și de numărul de ajustări.
 
@@ -245,6 +270,7 @@ framaflux/
 ├─ config.example.json
 ├─ src/framaflux/
 │  ├─ cli.py
+│  ├─ config.py
 │  ├─ doctor.py
 │  ├─ brand.py
 │  ├─ scan.py
@@ -252,7 +278,10 @@ framaflux/
 │  ├─ plan.py
 │  ├─ render.py
 │  ├─ premiere.py
-│  └─ verify.py
+│  ├─ verify.py
+│  └─ studio/
+│     ├─ server.py       # API REST + servirea interfeței
+│     └─ static/         # index.html, styles.css, app.js, favicon.svg
 ├─ .opencode/skills/framaflux/SKILL.md
 ├─ assets/
 │  └─ banner.svg
@@ -260,7 +289,8 @@ framaflux/
 │  ├─ PREZENTARE-PROIECT.md
 │  ├─ BRAND.md
 │  ├─ DECISIONS.md
-│  └─ BACKLOG.md
+│  ├─ BACKLOG.md
+│  └─ index.html         # landing page (pregătit pentru GitHub Pages / framaflux.ro)
 ├─ tests/
 └─ examples/        # mostre mici, fără media mare
 ```
@@ -302,12 +332,14 @@ framaflux/
 ## 15. Următorii pași imediați
 
 1. ~~Creez repository-ul nou și scheletul proiectului.~~ ✅ `FramaFlux/framaflux` (privat), E0 finalizat.
-2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 21 teste trec.
+2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 30 de teste trec.
 3. ~~Implementez pipeline-ul E1.~~ ✅ `scan`, `beats`, `plan`, `render`, `verify`.
-4. **Primești de la tine:** calea folderului cu cele 30–40 de clipuri și a piesei audio.
-5. Rulez `plan` pe materialul real, îți arăt planul (durată, BPM, tăieturi pe bătaie, refolosiri) și îl aprobi.
-6. Rulez `render` + `verify`; obținem primul MP4 de ~60 s din clipurile tale.
-7. Abia după acceptarea demo-ului real trecem la E2 (export Premiere) și apoi subtitrări/efecte.
+4. ~~Construiesc interfața web locală.~~ ✅ `framaflux studio` — flux complet din browser, testat end-to-end pe material sintetic.
+5. **De confirmat:** facem repository-ul public pentru a activa GitHub Pages acum, sau păstrăm privat până la lansarea `framaflux.ro`? (planul GitHub Free nu permite Pages pe repo privat)
+6. **Primești de la tine:** calea folderului cu cele 30–40 de clipuri și a piesei audio.
+7. Rulez `plan` pe materialul real (sau îl încarci direct în Studio), îți arăt planul (durată, BPM, tăieturi pe bătaie, refolosiri) și îl aprobi.
+8. Rulez `render` + `verify`; obținem primul MP4 de ~60 s din clipurile tale.
+9. Abia după acceptarea demo-ului real trecem la E2 (export Premiere), apoi subtitrări/efecte și cloud-ul `framaflux.ro`.
 
 ---
 

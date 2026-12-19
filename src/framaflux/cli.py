@@ -105,6 +105,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("video", help="Fișierul MP4 de verificat.")
     p_verify.add_argument("--plan", help="Planul JSON pentru comparație (durată, tăieturi).")
     p_verify.add_argument("-o", "--out", help="Salvează raportul JSON.")
+
+    p_studio = _sub(commands, "studio", "Pornește interfața web locală FramaFlux Studio.")
+    p_studio.add_argument("--host", default="127.0.0.1", help="Adresa de ascultare (implicit 127.0.0.1).")
+    p_studio.add_argument("--port", type=int, default=8765, help="Portul HTTP (implicit 8765).")
+    p_studio.add_argument("--no-open", action="store_true", help="Nu deschide automat browserul.")
+    p_studio.add_argument("--data", help="Folderul de date Studio (implicit studio_data/).")
+    p_studio.add_argument(
+        "--mode",
+        choices=("local", "cloud"),
+        default="local",
+        help="Modul serverului: local (acces la foldere) sau cloud (doar upload).",
+    )
     return parser
 
 
@@ -240,6 +252,20 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_studio(args: argparse.Namespace) -> int:
+    from .studio.server import run_studio
+
+    brand.emit(brand.banner())
+    brand.emit("  " + brand.muted("› Pornesc FramaFlux Studio..."))
+    return run_studio(
+        host=args.host,
+        port=args.port,
+        open_browser=not args.no_open,
+        data_dir=args.data,
+        mode=args.mode,
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     _configure_stdio()
     parser = build_parser()
@@ -271,6 +297,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "verify":
             return _cmd_verify(args)
+
+        if args.command == "studio":
+            return _cmd_studio(args)
 
     except FramaFluxError as exc:
         brand.emit()

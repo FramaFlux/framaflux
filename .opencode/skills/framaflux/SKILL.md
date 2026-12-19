@@ -32,12 +32,20 @@ timeline.
 ```bash
 framaflux doctor                                   # environment check (6 required checks)
 framaflux version                                  # version + tagline
+framaflux studio                                   # local web UI at http://127.0.0.1:8765
 framaflux scan  "<clip folder>" -o output/scan.json
 framaflux beats "<music file>" -o output/beats.json
 framaflux plan  "<clip folder>" --music "<music>"  # scan + beats + EDL JSON
 framaflux render output/<slug>_plan.json           # MP4 + automatic verify
 framaflux verify output/<slug>_60s.mp4 --plan output/<slug>_plan.json
 ```
+
+`studio` options: `--port 8765`, `--host 127.0.0.1`, `--no-open`,
+`--data studio_data`, `--mode local|cloud`. The browser UI drives the same
+pipeline through a REST API (`/api/health`, `/api/defaults`,
+`/api/projects`, `/api/uploads`, `/api/projects/{id}/replan|render|video|download|verify`).
+Project state lives in `studio_data/` (ignored by Git). `--mode cloud` disables
+local folder access; it is the switch the future framaflux.ro deployment uses.
 
 `plan` options: `--target 60`, `--every 2`, `--fade-out 1.5`, `--lufs -14`,
 `--width 1920`, `--height 1080`, `--fps 30`, `--order folder`, `--name "..."`,
@@ -66,16 +74,22 @@ framaflux export-premiere <plan.json>              # FCP7 XML for Premiere 2019
    - everything snaps to the frame grid of the project fps.
    The JSON is the single source of truth (project, timeline, audio, render
    settings, segments, diagnostics). Never edit source clips to change a plan.
-4. `render` — one FFmpeg pass: per-segment `-ss` + `fps` + scale/crop fill 16:9
+4. `studio` — FastAPI serves `src/framaflux/studio/static/` (black & gold
+   3-step UI: Surse → Plan → Randare) and the REST API. Local folders or
+   browser upload, plan table with beat dots, replan, background render with
+   polling, inline video player, download, verification card. Install with
+   `pip install -e ".[studio]"`; data goes to `studio_data/`.
+5. `render` — one FFmpeg pass: per-segment `-ss` + `fps` + scale/crop fill 16:9
    + `trim=end_frame` (exact frame counts) → `concat` → libx264 CRF 18 →
-   AAC 48 kHz stereo. Audio: trim to duration, two-pass `loudnorm` (I=-14,
-   TP=-1.5, LRA=11), fade-out, then an audio-only LUFS conformity loop if the
+   AAC 48 kHz stereo. Audio: trim to duration, fade-out, two-pass `loudnorm`
+   (I=-14, TP=-1.5, LRA=11), then an audio-only LUFS conformity loop if the
    measured integrated loudness is off by more than 0.4 LU. Video is copied
    during that conformity pass.
-5. `verify` — ffprobe + `ebur128`: H.264, audio present, resolution, fps,
+6. `verify` — ffprobe + `ebur128`: H.264, audio present, resolution, fps,
    duration vs plan (±0.15 s), target window, ≥90% cuts on beats, 48 kHz,
    -14 ±1.5 LUFS. `render` writes `<output>.verify.json` and exits non-zero if a
-   check fails.
+   check fails. Studio runs the same verification and stores `verify.json`
+   next to each project's `output.mp4`.
 
 ## Defaults
 
@@ -109,10 +123,22 @@ Ask before changing them globally; per-run CLI flags are fine.
 4. Show the user the plan summary and the plan JSON path, wait for approval.
    For changes: re-run `plan` with options or edit the JSON segments, then
    `render` again. Never touch source clips.
-5. Run `framaflux render "<plan>"`. Report exit status, output path, elapsed
-   time, size, and the verify summary. If verification fails, read the report
-   and report the exact failing check; do not claim success.
+5. Run `framaflux render "<plan>"` — or suggest the user open `framaflux studio`
+   and upload/point to the same sources if they prefer clicking through.
+   Report exit status, output path, elapsed time, size, and the verify summary.
+   If verification fails, read the report and report the exact failing check;
+   do not claim success.
 6. Offer `export-premiere` (when E2 is available) as a separate optional step.
+
+## Cloud / GitHub notes
+
+- The Studio frontend is a static app and the API is versioned under `/api/*`;
+  keep them decoupled so `framaflux.ro` can reuse both. Never hardcode local
+  filesystem paths into the frontend.
+- The repo is private for now; GitHub Pages is not available on GitHub Free
+  for private repos. `docs/index.html` is the ready landing page for when the
+  repo goes public or the domain is launched. Do not make the repo public
+  without the user's explicit decision.
 
 ## Brand references
 

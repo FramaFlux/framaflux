@@ -28,6 +28,7 @@ renders/
 *.aac
 
 # ── Config local & secrete ──────────────────────────────
+studio_data/
 .env
 .env.*
 config.local.json
@@ -46,3 +47,4 @@ Desktop.ini
 !assets/**/*.png
 !docs/**/*.svg
 !docs/**/*.png
+!docs/**/*.jpg

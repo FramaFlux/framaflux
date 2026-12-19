@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-E1%20MVP%20code-D4AF37?style=for-the-badge&labelColor=050505" alt="Status: E1 MVP code" />
+  <img src="https://img.shields.io/badge/status-E1%20%2B%20Studio%20local-D4AF37?style=for-the-badge&labelColor=050505" alt="Status: E1 + Studio local" />
   <img src="https://img.shields.io/badge/python-3.11%2B-D4AF37?style=for-the-badge&labelColor=050505" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/node-22.19%2B-D4AF37?style=for-the-badge&labelColor=050505" alt="Node.js 22.19+" />
   <img src="https://img.shields.io/badge/local--first-yes-D4AF37?style=for-the-badge&labelColor=050505" alt="Local-first" />
@@ -44,14 +44,49 @@ predat mai departe în Premiere Pro.
 |---|---|---|
 | **E0** | Repo, schelet Python, `doctor`, identitate vizuală | ✅ Finalizat |
 | **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Cod gata · testat pe clipuri sintetice · urmează demo-ul pe clipurile tale |
+| **E1.5** | **FramaFlux Studio** — interfață web locală + API REST | ✅ Funcțională în browser · `framaflux studio` |
 | **E2** | Export timeline Premiere (FCP7 XML) | ⚪ Următorul |
 | **E3** | Comenzi din chat + raport de plan | ⚪ Planificat |
 | **E4** | Subtitrări dinamice cu Whisper | ⚪ Planificat |
 | **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
+| **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
 
-**Verificat local:** 21 teste trec, inclusiv pipeline complet folder → MP4 → verificare
-pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie).
+**Verificat local:** 30 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie) și
+fluxul complet din Studio (plan → randare → verificare din browser).
 **În așteptare:** folderul cu filmările reale și piesa aleasă pentru demo-ul de ~60 s.
+
+---
+
+## FramaFlux Studio (interfață web locală)
+
+```powershell
+framaflux studio
+```
+
+Se deschide în browser la `http://127.0.0.1:8765/` o interfață black & gold, în
+trei pași: **Surse** (folder local sau încărcare) → **Plan** (tabelul tăieturilor
+pe bătaie, cu posibilitatea de a regenera planul) → **Randare** (progres, player
+video, descărcare MP4 și verificările automate). Totul rulează pe calculatorul
+tău; clipurile nu pleacă nicăieri în modul local.
+
+Interfața este separată complet de motor printr-un API REST (`/api/health`,
+`/api/projects`, `/api/uploads`, `/api/projects/{id}/render`...). Aceeași
+interfață și același API pot fi găzduite ulterior pe `framaflux.ro` cu modul
+`cloud` (doar upload, fără acces la foldere de pe server) — fără rescriere.
+
+> **De ce nu GitHub Pages acum?** Repository-ul este privat, iar pe planul
+> GitHub Free, Pages nu este disponibil pentru repository-uri private. Pagina de
+> prezentare este pregătită în `docs/index.html` și poate fi publicată imediat
+> ce repo-ul devine public (sau pe un plan plătit) / la lansarea
+> `framaflux.ro`. Până atunci, „interfața pe GitHub” este acest README + Studio
+> local. Vezi `docs/DECISIONS.md` (D016–D020).
+
+| Plan pe bătaie | Randare + verificare |
+|---|---|
+| ![FramaFlux Studio — plan](docs/screenshots/studio-plan.jpg) | ![FramaFlux Studio — randare](docs/screenshots/studio-render.jpg) |
+
+> Capturile sunt din fluxul real, pe material sintetic de test (fără media reală în repo).
 
 ---
 
@@ -91,7 +126,7 @@ python -m venv .venv
 
 ```powershell
 .venv\Scripts\Activate.ps1
-pip install -e ".[dev,beats]"
+pip install -e ".[dev,beats,studio]"
 framaflux doctor
 ```
 
@@ -99,19 +134,23 @@ framaflux doctor
 
 ```bash
 source .venv/bin/activate
-pip install -e ".[dev,beats]"
+pip install -e ".[dev,beats,studio]"
 framaflux doctor
 ```
 
 `doctor` verifică Python, FFmpeg, ffprobe, libx264, Git, Node.js, GPU și
 pachetele opționale. Tot ce este marcat cu `✗` trebuie rezolvat înainte de
-primul montaj. `librosa` este necesar pentru `plan` și `render`.
+primul montaj. `librosa` este necesar pentru `plan` și `render`; extra-ul
+`studio` instalează FastAPI + Uvicorn pentru interfața web.
 
 ---
 
 ## Comenzi
 
 ```powershell
+# 0. Interfața web locală (recomandat pentru prima folosire)
+framaflux studio
+
 # 1. Verifică mediul
 framaflux doctor
 
@@ -171,10 +210,11 @@ doar în acest proiect. Exemple de comenzi:
 ```text
 framaflux/
 ├─ src/framaflux/          # CLI, doctor, brand, pipeline (scan/beats/plan/render/verify)
+│  └─ studio/              # FramaFlux Studio: FastAPI + static/ (HTML, CSS, JS)
 ├─ .opencode/skills/       # skill-uri locale proiectului
 ├─ assets/                 # banner și identitate vizuală
-├─ docs/                   # prezentare, brand, decizii, backlog
-├─ tests/                  # teste unitare + integrare pe clipuri sintetice
+├─ docs/                   # prezentare, brand, decizii, backlog, landing page
+├─ tests/                  # teste unitare, integrare pipeline + Studio API
 ├─ config.example.json     # default-uri editabile
 └─ pyproject.toml
 ```

@@ -20,3 +20,8 @@ număr, o dată și un motiv.
 | D013 | 2026-12-19 | Clipurile sunt folosite ciclic, din porțiuni diferite, dacă segmentele depășesc numărul de clipuri | Păstrăm ordinea folderului și tăieturile la 2 bătăi fără a modifica originalele |
 | D014 | 2026-12-19 | `render` rulează automat `verify` și scrie `*.verify.json` | Fiecare randare are dovada criteriilor îndeplinite |
 | D015 | 2026-12-19 | Repo GitHub privat `FramaFlux/framaflux`, branch `main` | Activare rapidă, fără expunere publică până la decizia de licență |
+| D016 | 2026-12-19 | Interfața FramaFlux Studio este un frontend static + API REST FastAPI, în `src/framaflux/studio/` | Aceeași interfață poate rula local acum și pe `framaflux.ro` mai târziu, fără rescriere |
+| D017 | 2026-12-19 | Studio are două moduri: `local` (citește foldere de pe calculator) și `cloud` (doar upload; blochează căile locale) | Separare clară între uz local și viitorul serviciu public |
+| D018 | 2026-12-19 | Proiectele Studio se salvează în `studio_data/` (ignorat de Git), câte un folder per proiect | Persistență simplă, fără bază de date pentru MVP; migrabil la cloud |
+| D019 | 2026-12-19 | GitHub Pages rămâne neactivat până la decizia de vizibilitate: planul Free nu permite Pages pe repo privat | Pagina `docs/index.html` este pregătită; publicarea necesită repo public sau plan plătit |
+| D020 | 2026-12-19 | Randarea în Studio rulează în fir de execuție separat, cu stare salvată (`rendering`/`done`/`error`) și reluare sigură după repornire | Browserul primește progres prin polling; un job întrerupt este marcat clar, nu rămâne blocat |

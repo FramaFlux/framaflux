@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#050505" />
+  <title>FramaFlux Studio — Edit video at the speed of thought!</title>
+  <meta name="description" content="FramaFlux Studio — montaj video local, sincronizat pe ritmul muzicii. Alegi clipurile și piesa, aprobi planul, randezi." />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Montserrat:wght@700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="FramaFlux Studio">
+      <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="2.2" opacity=".8"/>
+        <path d="M20 15 H28 V45 L24 50 L20 45 Z" fill="currentColor"/>
+        <path d="M28 15 H47 L52 20 L47 25 H28 Z" fill="currentColor"/>
+        <path d="M28 31 H43 L48 36 L43 41 H28 Z" fill="currentColor"/>
+        <g fill="#050505">
+          <rect x="22" y="19" width="3" height="2.2" rx=".6"/>
+          <rect x="22" y="24" width="3" height="2.2" rx=".6"/>
+          <rect x="22" y="29" width="3" height="2.2" rx=".6"/>
+          <rect x="22" y="34" width="3" height="2.2" rx=".6"/>
+          <rect x="22" y="39" width="3" height="2.2" rx=".6"/>
+        </g>
+      </svg>
+      <span class="brand-text">
+        <span class="brand-word">FRAMAFLUX <em>STUDIO</em></span>
+        <span class="brand-tag">Edit video at the speed of thought!</span>
+      </span>
+    </a>
+
+    <div class="topbar-actions">
+      <button class="engine-pill is-checking" id="enginePill" type="button" title="Verifică conexiunea cu motorul local">
+        <span class="engine-dot" aria-hidden="true"></span>
+        <span id="engineText">Se conectează...</span>
+      </button>
+      <button class="icon-button" id="refreshBtn" type="button" title="Reîmprospătează" aria-label="Reîmprospătează">↻</button>
+    </div>
+  </header>
+
+  <div class="disconnected hidden" id="disconnectedBanner" role="status">
+    <div>
+      <strong>Motorul local nu răspunde.</strong>
+      <span>Pornește FramaFlux Studio în terminal cu <code>framaflux studio</code>, apoi reîncearcă.</span>
+    </div>
+    <div class="connect-row">
+      <input id="apiInput" type="url" spellcheck="false" placeholder="http://127.0.0.1:8765" aria-label="Adresa motorului FramaFlux" />
+      <button class="btn btn-ghost btn-small" id="connectBtn" type="button">Conectează</button>
+      <button class="btn btn-ghost btn-small" id="retryBtn" type="button">Reîncearcă</button>
+    </div>
+  </div>
+
+  <main class="shell">
+    <aside class="rail">
+      <p class="rail-label">FLUX</p>
+      <ol class="steps" id="steps">
+        <li class="step-link is-active" data-step="1">
+          <span class="step-num">01</span>
+          <span class="step-copy"><strong>Surse</strong><small>Clipuri + piesă</small></span>
+        </li>
+        <li class="step-link is-disabled" data-step="2">
+          <span class="step-num">02</span>
+          <span class="step-copy"><strong>Plan</strong><small>Tăieturi pe ritm</small></span>
+        </li>
+        <li class="step-link is-disabled" data-step="3">
+          <span class="step-num">03</span>
+          <span class="step-copy"><strong>Randare</strong><small>MP4 verificat</small></span>
+        </li>
+      </ol>
+
+      <div class="rail-recents">
+        <div class="rail-label-row">
+          <p class="rail-label">RECENTE</p>
+          <button class="mini-button" id="refreshProjectsBtn" type="button" title="Reîmprospătează proiectele" aria-label="Reîmprospătează proiectele">↻</button>
+        </div>
+        <div class="recent-list" id="recentProjects">
+          <p class="rail-empty">Niciun proiect încă.</p>
+        </div>
+      </div>
+
+      <div class="rail-foot">
+        <p>Black is the stage.<br /><span>Gold is the light.</span></p>
+        <small>Local-first · originalele rămân neatinse</small>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <!-- ═══ STEP 1 · SOURCES ═══════════════════════════════════════ -->
+      <section class="panel" id="panelSource">
+        <header class="panel-head">
+          <div>
+            <p class="kicker"><span class="kicker-dot"></span> PASUL 01 · SURSE</p>
+            <h1>Din folder în montaj,<br /><span class="gold">pe ritm.</span></h1>
+            <p class="lede">Alege clipurile și piesa. FramaFlux analizează ritmul, construiește planul și îți arată fiecare tăietură înainte de randare.</p>
+          </div>
+          <div class="hero-badge" aria-hidden="true">
+            <span>LOCAL-FIRST</span>
+            <strong>60<span>s</span></strong>
+            <small>montaj țintă</small>
+          </div>
+        </header>
+
+        <div class="source-grid">
+          <div class="card source-card">
+            <div class="card-head">
+              <div>
+                <p class="card-kicker">INPUT</p>
+                <h2>Clipuri + soundtrack</h2>
+              </div>
+              <div class="segmented" role="tablist" aria-label="Sursa clipurilor">
+                <button class="seg-btn is-active" id="tabLocal" data-mode="local" role="tab" aria-selected="true" type="button">Folder local</button>
+                <button class="seg-btn" id="tabUpload" data-mode="upload" role="tab" aria-selected="false" type="button">Încarcă</button>
+              </div>
+            </div>
+
+            <div id="sourceLocal" class="source-mode">
+              <label class="field">
+                <span class="field-label">Folderul cu clipuri</span>
+                <input id="folderPath" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Users\super.man\Desktop\clipuri" />
+                <span class="field-hint">30–40 de clipuri video, în ordinea dorită (numele fișierelor).</span>
+              </label>
+              <label class="field">
+                <span class="field-label">Piesa audio</span>
+                <input id="musicPath" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Users\super.man\Desktop\piesa.mp3" />
+                <span class="field-hint">MP3, WAV, M4A, AAC, FLAC — piesa pe care se taie montajul.</span>
+              </label>
+              <p class="privacy-note"><span aria-hidden="true">◆</span> Fișierele sunt citite direct de pe acest calculator. Nimic nu se urcă în cloud.</p>
+            </div>
+
+            <div id="sourceUpload" class="source-mode hidden">
+              <div class="dropzone" id="clipsDrop" tabindex="0" role="button" aria-label="Adaugă clipuri video">
+                <input id="clipsInput" type="file" accept="video/*,.mkv,.mts,.m2ts" multiple hidden />
+                <input id="clipsFolderInput" type="file" webkitdirectory multiple hidden />
+                <div class="drop-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 7h6l2 2h8v10H4z"/><path d="M12 13v5M9.5 15.5 12 13l2.5 2.5"/>
+                  </svg>
+                </div>
+                <p class="drop-title">Trage clipurile aici</p>
+                <p class="drop-sub">sau <span class="link-gold">alege fișiere</span> / <button class="link-button" id="pickFolderBtn" type="button">un întreg folder</button></p>
+                <p class="drop-meta" id="clipsMeta">Niciun clip selectat</p>
+              </div>
+
+              <div class="dropzone dropzone-small" id="musicDrop" tabindex="0" role="button" aria-label="Adaugă piesa audio">
+                <input id="musicInput" type="file" accept="audio/*,.m4a,.flac,.ogg,.opus" hidden />
+                <div class="drop-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 18V6l10-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/>
+                  </svg>
+                </div>
+                <div>
+                  <p class="drop-title">Piesa audio</p>
+                  <p class="drop-meta" id="musicMeta">Niciun fișier selectat</p>
+                </div>
+              </div>
+              <p class="privacy-note"><span aria-hidden="true">◆</span> În varianta locală, fișierele rămân în folderul de lucru FramaFlux. Nu pleacă pe internet.</p>
+            </div>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">
+              <div>
+                <p class="card-kicker">MONTAJ</p>
+                <h2>Reglajele tale</h2>
+              </div>
+            </div>
+
+            <label class="field">
+              <span class="field-label">Nume proiect <small>opțional</small></span>
+              <input id="projectName" type="text" maxlength="80" autocomplete="off" placeholder="ex. Daria — vară 2026" />
+            </label>
+
+            <div class="field-row">
+              <label class="field">
+                <span class="field-label">Durată țintă</span>
+                <div class="input-unit">
+                  <input id="targetDuration" type="number" min="2" max="600" step="1" value="60" />
+                  <span>sec</span>
+                </div>
+              </label>
+              <label class="field">
+                <span class="field-label">Tăietură la</span>
+                <select id="cutEvery">
+                  <option value="1">fiecare bătaie</option>
+                  <option value="2" selected>2 bătăi</option>
+                  <option value="4">4 bătăi</option>
+                  <option value="8">8 bătăi</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span class="field-label">Format</span>
+              <select id="formatSelect">
+                <option value="16x9-1080" selected>16:9 · 1080p · 30 fps</option>
+                <option value="16x9-720">16:9 · 720p · 30 fps</option>
+                <option value="9x16-1080">9:16 · vertical · 30 fps</option>
+              </select>
+            </label>
+
+            <details class="advanced">
+              <summary>Setări avansate</summary>
+              <div class="field-row">
+                <label class="field">
+                  <span class="field-label">Fade-out</span>
+                  <div class="input-unit">
+                    <input id="fadeOut" type="number" min="0" max="10" step="0.5" value="1.5" />
+                    <span>sec</span>
+                  </div>
+                </label>
+                <label class="field">
+                  <span class="field-label">Volum țintă</span>
+                  <div class="input-unit">
+                    <input id="loudness" type="number" min="-40" max="-5" step="0.5" value="-14" />
+                    <span>LUFS</span>
+                  </div>
+                </label>
+              </div>
+            </details>
+
+            <button class="btn btn-gold btn-wide" id="createBtn" type="button" disabled>
+              <span class="btn-label">Analizează și creează planul</span>
+              <span class="btn-arrow" aria-hidden="true">→</span>
+            </button>
+            <p class="form-status" id="createStatus" role="status"></p>
+          </div>
+        </div>
+
+        <div class="mini-features">
+          <span><strong>01</strong> Scanare ffprobe</span>
+          <span><strong>02</strong> BPM + grid de bătaie</span>
+          <span><strong>03</strong> Plan JSON editabil</span>
+          <span><strong>04</strong> MP4 verificat</span>
+        </div>
+      </section>
+
+      <!-- ═══ STEP 2 · PLAN ══════════════════════════════════════════ -->
+      <section class="panel hidden" id="panelPlan">
+        <header class="panel-head panel-head-compact">
+          <div>
+            <p class="kicker"><span class="kicker-dot"></span> PASUL 02 · PLAN</p>
+            <h1 id="planTitle">Planul tău</h1>
+            <p class="lede" id="planSubtitle">Fiecare tăietură, pe bătaie.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-ghost" id="backToSourceBtn" type="button">Surse noi</button>
+            <button class="btn btn-gold" id="renderBtn" type="button">Randează <span aria-hidden="true">→</span></button>
+          </div>
+        </header>
+
+        <div class="stats-grid" id="planStats"></div>
+        <div class="warnings hidden" id="planWarnings"></div>
+
+        <div class="card table-card">
+          <div class="table-head">
+            <div>
+              <p class="card-kicker">EDL</p>
+              <h2>Segmente</h2>
+            </div>
+            <span class="table-count" id="segmentCount"></span>
+          </div>
+          <div class="table-scroll">
+            <table class="plan-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Clip</th>
+                  <th>In → Out</th>
+                  <th>Durată</th>
+                  <th>Start</th>
+                  <th>Bătaie</th>
+                  <th class="center">Ritm</th>
+                </tr>
+              </thead>
+              <tbody id="planRows"></tbody>
+            </table>
+          </div>
+          <div class="table-foot">
+            <span id="planSummary"></span>
+            <button class="mini-button mini-text" id="copyPlanPathBtn" type="button">Copiază planul JSON</button>
+          </div>
+        </div>
+
+        <div class="card replan-card">
+          <div>
+            <p class="card-kicker">AJUSTEAZĂ</p>
+            <h2>Regenerează planul</h2>
+            <p class="muted">Schimbă ritmul sau durata fără să reîncarci clipurile.</p>
+          </div>
+          <div class="replan-controls">
+            <label class="field field-compact">
+              <span class="field-label">Durată</span>
+              <div class="input-unit">
+                <input id="replanTarget" type="number" min="2" max="600" step="1" value="60" />
+                <span>sec</span>
+              </div>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Tăietură la</span>
+              <select id="replanEvery">
+                <option value="1">1 bătaie</option>
+                <option value="2">2 bătăi</option>
+                <option value="4">4 bătăi</option>
+                <option value="8">8 bătăi</option>
+              </select>
+            </label>
+            <button class="btn btn-ghost" id="replanBtn" type="button">Regenerează</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ STEP 3 · RENDER ════════════════════════════════════════ -->
+      <section class="panel hidden" id="panelRender">
+        <header class="panel-head panel-head-compact">
+          <div>
+            <p class="kicker"><span class="kicker-dot"></span> PASUL 03 · RANDARE</p>
+            <h1 id="renderTitle">Randare</h1>
+            <p class="lede" id="renderSubtitle">FFmpeg taie, concatenează și normalizează audio.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-ghost" id="backToPlanBtn" type="button">Înapoi la plan</button>
+          </div>
+        </header>
+
+        <div class="card render-progress" id="renderProgress">
+          <div class="spinner" aria-hidden="true"></div>
+          <div>
+            <h2 id="renderProgressTitle">Se randează...</h2>
+            <p class="muted" id="renderProgressText">Pregătesc FFmpeg.</p>
+            <div class="progress-track"><span class="progress-bar" id="renderProgressBar"></span></div>
+          </div>
+        </div>
+
+        <div class="card error-card hidden" id="renderErrorCard">
+          <p class="card-kicker">RANDAREA S-A OPRIT</p>
+          <h2 id="renderErrorTitle">Ceva nu a mers.</h2>
+          <p id="renderErrorText" class="muted"></p>
+          <button class="btn btn-ghost" id="retryRenderBtn" type="button">Reîncearcă randarea</button>
+        </div>
+
+        <div class="render-result hidden" id="renderResult">
+          <div class="result-grid">
+            <div class="video-card">
+              <video id="resultVideo" controls playsinline preload="metadata"></video>
+              <div class="video-badge">FRAMAFLUX · <span id="videoDuration">—</span></div>
+            </div>
+            <div class="result-side">
+              <div class="result-stats" id="resultStats"></div>
+              <a class="btn btn-gold btn-wide" id="downloadBtn" href="#" download>Descarcă MP4 <span aria-hidden="true">↓</span></a>
+              <button class="btn btn-ghost btn-wide" id="premiereBtn" type="button" disabled title="Export XML Premiere — etapa E2">Export Premiere <span class="soon">E2</span></button>
+              <button class="btn btn-ghost btn-wide" id="newProjectBtn" type="button">Proiect nou</button>
+              <p class="output-path" id="outputPath"></p>
+            </div>
+          </div>
+
+          <div class="card verify-card">
+            <div class="table-head">
+              <div>
+                <p class="card-kicker">QA</p>
+                <h2>Verificare automată</h2>
+              </div>
+              <span class="verify-badge" id="verifyBadge">—</span>
+            </div>
+            <div class="verify-list" id="verifyChecks"></div>
+            <p class="verify-summary" id="verifySummary"></p>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <span><strong>FRAMAFLUX</strong> · Edit video at the speed of thought!</span>
+    <span id="footerMode">Local-first · fără cloud</span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

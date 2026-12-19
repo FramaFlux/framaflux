@@ -20,8 +20,9 @@ dependencies = []
 
 [project.optional-dependencies]
 beats = ["librosa>=0.10", "soundfile>=0.12", "numpy>=1.26"]
+studio = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "python-multipart>=0.0.9"]
 whisper = ["faster-whisper>=1.0"]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27"]
 
 [project.scripts]
 framaflux = "framaflux.cli:main"
@@ -29,6 +30,9 @@ fflux = "framaflux.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"framaflux.studio" = ["static/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
