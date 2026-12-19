@@ -78,7 +78,10 @@ framaflux export-premiere <plan.json>              # FCP7 XML for Premiere 2019
    3-step UI: Surse → Plan → Randare) and the REST API. Local folders or
    browser upload, plan table with beat dots, replan, background render with
    polling, inline video player, download, verification card. Install with
-   `pip install -e ".[studio]"`; data goes to `studio_data/`.
+   `pip install -e ".[studio]"`; data goes to `studio_data/`. Local mode
+   accepts the folder path plus an optional music path: empty selects the
+   single audio file in the folder; a bare filename or Unicode-normalized
+   name also resolves (diacritics/case insensitive).
 5. `render` — one FFmpeg pass: per-segment `-ss` + `fps` + scale/crop fill 16:9
    + `trim=end_frame` (exact frame counts) → `concat` → libx264 CRF 18 →
    AAC 48 kHz stereo. Audio: trim to duration, fade-out, two-pass `loudnorm`

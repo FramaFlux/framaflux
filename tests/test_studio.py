@@ -151,6 +151,58 @@ def test_local_project_rejects_missing_paths(client: TestClient, tmp_path: Path)
     assert "nu există" in response.json()["detail"]
 
 
+def test_local_music_can_be_omitted_or_given_as_filename(client: TestClient, tmp_path: Path) -> None:
+    folder, music = _make_sources(tmp_path)
+    target = folder / "E Crăciun în suflet... cu lucruri mărunte - negativ cu backing.mp3"
+    music.rename(target)
+
+    for raw in ("", "   ", target.name, target.name.upper()):
+        response = client.post(
+            "/api/projects/local",
+            json={"folder": str(folder), "music": raw, "settings": SETTINGS},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source"]["music"] == str(target.resolve())
+
+
+def test_local_music_matches_unicode_normalization(client: TestClient, tmp_path: Path) -> None:
+    import unicodedata
+
+    folder, music = _make_sources(tmp_path)
+    target = folder / "Piesă în suflet.mp3"
+    music.rename(target)
+    decomposed = unicodedata.normalize("NFD", target.name)
+
+    response = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": decomposed, "settings": SETTINGS},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["source"]["music"] == str(target.resolve())
+
+
+def test_local_music_explains_ambiguous_or_missing_audio(client: TestClient, tmp_path: Path) -> None:
+    folder, music = _make_sources(tmp_path)
+    music.rename(folder / "prima.mp3")
+    (folder / "a doua.mp3").write_bytes(b"z")
+
+    ambiguous = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": "", "settings": SETTINGS},
+    )
+    assert ambiguous.status_code == 400
+    assert "mai multe" in ambiguous.json()["detail"]
+
+    missing = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": "altă piesă.mp3", "settings": SETTINGS},
+    )
+    assert missing.status_code == 400
+    detail = missing.json()["detail"]
+    assert "nu există" in detail
+    assert "prima.mp3" in detail
+
+
 def test_odd_dimensions_are_rejected(client: TestClient, tmp_path: Path) -> None:
     folder, music = _make_sources(tmp_path)
     settings = {**SETTINGS, "width": 1281}

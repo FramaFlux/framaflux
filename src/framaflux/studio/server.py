@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import threading
+import unicodedata
 import uuid
 import webbrowser
 from datetime import UTC, datetime
@@ -57,6 +58,88 @@ def _clean_path(value: str) -> Path:
     return Path(os.path.expandvars(os.path.expanduser(text))).resolve()
 
 
+def _norm_name(name: str) -> str:
+    return unicodedata.normalize("NFC", name).strip().casefold()
+
+
+def _audio_files(directory: Path) -> list[Path]:
+    try:
+        return sorted(
+            p for p in directory.iterdir()
+            if p.is_file() and p.suffix.casefold() in AUDIO_EXTENSIONS
+        )
+    except OSError:
+        return []
+
+
+def _match_audio(directory: Path, wanted: str) -> Path | None:
+    target = _norm_name(wanted)
+    for candidate in _audio_files(directory):
+        if _norm_name(candidate.name) == target:
+            return candidate
+    return None
+
+
+def _resolve_music(folder: Path, raw: str) -> Path:
+    """Accept a full path, a filename relative to the clips folder, or nothing.
+
+    An empty value (or a folder) auto-selects the single audio track in that
+    folder. Filename matching is Unicode-normalized and case-insensitive so
+    diacritics copied from different sources still resolve on Windows.
+    """
+    text = raw.strip().strip('"').strip("'")
+    if text:
+        raw_path = Path(os.path.expandvars(os.path.expanduser(text)))
+        if raw_path.is_file():
+            return raw_path.resolve()
+        if not raw_path.is_absolute():
+            relative = folder / raw_path
+            if relative.is_file():
+                return relative.resolve()
+        name = raw_path.name
+        if name:
+            for directory in (folder, raw_path.parent):
+                matched = _match_audio(directory, name)
+                if matched is not None:
+                    return matched.resolve()
+        if raw_path.is_dir():
+            return _pick_only_audio(raw_path)
+        found = _audio_files(folder)
+        hint = ", ".join(p.name for p in found) if found else "niciun fișier audio"
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Piesa audio nu există: {text}. "
+                f"În folderul clipurilor am găsit: {hint}. "
+                "Scrie doar numele fișierului sau lasă câmpul gol dacă folderul are o singură piesă."
+            ),
+        )
+    return _pick_only_audio(folder)
+
+
+def _pick_only_audio(directory: Path) -> Path:
+    found = _audio_files(directory)
+    if len(found) == 1:
+        return found[0].resolve()
+    if not found:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Nu am găsit nicio piesă audio în folderul {directory}. "
+                "Adaugă un fișier MP3/WAV/M4A sau scrie calea completă a piesei."
+            ),
+        )
+    names = ", ".join(p.name for p in found[:5])
+    more = f" (+{len(found) - 5})" if len(found) > 5 else ""
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            f"Sunt mai multe fișiere audio în folderul {directory}: {names}{more}. "
+            "Scrie numele piesei alese în câmpul „Piesa audio”."
+        ),
+    )
+
+
 def _safe_filename(name: str | None) -> str:
     base = Path(name or "file").name
     base = re.sub(r"[\x00-\x1f<>:\"/\\|?*]+", "_", base).strip(" .")
@@ -88,7 +171,7 @@ class PlanSettings(BaseModel):
 
 class LocalProjectRequest(BaseModel):
     folder: str
-    music: str
+    music: str = ""
     settings: PlanSettings = Field(default_factory=PlanSettings)
 
 
@@ -412,11 +495,9 @@ def create_app(
                 detail="Modul cloud nu permite accesul la foldere locale.",
             )
         folder = _clean_path(payload.folder)
-        music = _clean_path(payload.music)
         if not folder.is_dir():
             raise HTTPException(status_code=400, detail=f"Folderul nu există: {folder}")
-        if not music.is_file():
-            raise HTTPException(status_code=400, detail=f"Piesa audio nu există: {music}")
+        music = _resolve_music(folder, payload.music)
         source = {
             "mode": "local",
             "folder": str(folder),

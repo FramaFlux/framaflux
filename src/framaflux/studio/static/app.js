@@ -242,7 +242,7 @@
     validateForm();
   };
 
-  const hasLocalSource = () => $("#folderPath").value.trim() && $("#musicPath").value.trim();
+  const hasLocalSource = () => Boolean($("#folderPath").value.trim());
 
   const hasUploadSource = () => state.clips.length > 0 && Boolean(state.music);
 

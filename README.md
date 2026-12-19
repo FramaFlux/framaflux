@@ -49,7 +49,7 @@ predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
 | **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
 
-**Verificat local:** 30 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 33 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie) și
 fluxul complet din Studio (plan → randare → verificare din browser).
 **În așteptare:** folderul cu filmările reale și piesa aleasă pentru demo-ul de ~60 s.
@@ -68,7 +68,9 @@ Se deschide în browser la `http://127.0.0.1:8765/` o interfață black & gold, 
 trei pași: **Surse** (folder local sau încărcare) → **Plan** (tabelul tăieturilor
 pe bătaie, cu posibilitatea de a regenera planul) → **Randare** (progres, player
 video, descărcare MP4 și verificările automate). Totul rulează pe calculatorul
-tău; clipurile nu pleacă nicăieri în modul local.
+tău; clipurile nu pleacă nicăieri în modul local. În pasul **Surse**, lipește
+folderul cu clipuri; câmpul **Piesa audio** poate rămâne gol (se folosește
+singura piesă audio din folder) sau poți scrie doar numele fișierului.
 
 🌐 **Site public:** <https://framaflux.github.io/framaflux/> (GitHub Pages, din `docs/`)
 · 💻 **Cod:** <https://github.com/FramaFlux/framaflux> (public)
@@ -79,7 +81,7 @@ Interfața este separată complet de motor printr-un API REST (`/api/health`,
 local, în browserul tău; aceeași interfață și același API pot fi găzduite
 ulterior pe `framaflux.ro` cu modul `cloud` (doar upload, fără acces la foldere
 de pe server) — fără rescriere. Decizia și pașii sunt în `docs/DECISIONS.md`
-(D016–D021).
+(D016–D022).
 
 | Plan pe bătaie | Randare + verificare |
 |---|---|
