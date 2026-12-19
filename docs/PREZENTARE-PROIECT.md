@@ -1,9 +1,10 @@
 # FramaFlux — Prezentare de proiect
 
-**Document:** v0.2 — draft pentru aprobare  
+**Document:** v0.3 — plan aprobat, în execuție  
 **Data:** 19 decembrie 2026  
 **Autor:** echipa de proiect (utilizator + OpenCode)  
-**Status:** E0 în lucru — schelet local creat, așteptăm conectarea repository-ului GitHub
+**Status:** E0 finalizat · E1 implementat și testat pe material sintetic · urmează demo-ul pe clipurile reale și E2  
+**Repo:** <https://github.com/FramaFlux/framaflux> (privat)
 
 > **Black is the stage. Gold is the light.**  
 > *Edit video at the speed of thought!*
@@ -174,9 +175,9 @@ ca lumină.
 
 | Etapă | Livrabile | Criterii de acceptare | Estimare orientativă |
 |---|---|---|---|
-| **E0. Setup** | Repo nou, schelet proiect, `README`, `.gitignore`, venv, `framaflux doctor` | `framaflux doctor` trece pe laptopul actual | 0,5 sesiune |
-| **E1. MVP montaj pe ritm** | `scan`, `beats`, `plan`, `render` | MP4 de 55–65 s, tăieturi pe bătaie, audio mixat | 1–2 sesiuni |
-| **E2. Export Premiere** | `export-premiere` + test de import | Timeline-ul se deschide în Premiere 2019 | 0,5–1 sesiune |
+| **E0. Setup** ✅ | Repo nou, schelet proiect, `README`, `.gitignore`, venv, `framaflux doctor` | `framaflux doctor` trece pe laptopul actual (6/6 obligatorii) | 0,5 sesiune |
+| **E1. MVP montaj pe ritm** ✅ cod | `scan`, `beats`, `plan`, `render`, `verify` | MP4 de 55–65 s, tăieturi pe bătaie, audio mixat — verificat pe clipuri sintetice; demo pe clipurile reale în așteptare | 1–2 sesiuni |
+| **E2. Export Premiere** ⚪ | `export-premiere` + test de import | Timeline-ul se deschide în Premiere 2019 | 0,5–1 sesiune |
 | **E3. Chat** | Skill OpenCode + 5 comenzi | Demo end-to-end din chat | 0,5 sesiune |
 | **E4. Subtitrări** | Whisper + SRT/ASS + burn-in | Text sincronizat, diacritice românești corecte | 1 sesiune |
 | **E5. Efecte** | 3 efecte parametrizabile cu HyperFrames | Flash, zoom, titlu — aplicabile pe bătaie | 1–2 sesiuni |
@@ -300,11 +301,13 @@ framaflux/
 
 ## 15. Următorii pași imediați
 
-1. **Confirmi deciziile** din tabelul de mai sus (sau spui „merg pe default”).
-2. Creez repository-ul nou și scheletul proiectului.
-3. Rulez `framaflux doctor` și primul test cu 2–3 clipuri.
-4. Facem demo-ul MVP: folder + piesă → MP4 de ~60 s.
-5. Abia după acceptarea MVP-ului trecem la subtitrări și efecte.
+1. ~~Creez repository-ul nou și scheletul proiectului.~~ ✅ `FramaFlux/framaflux` (privat), E0 finalizat.
+2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 21 teste trec.
+3. ~~Implementez pipeline-ul E1.~~ ✅ `scan`, `beats`, `plan`, `render`, `verify`.
+4. **Primești de la tine:** calea folderului cu cele 30–40 de clipuri și a piesei audio.
+5. Rulez `plan` pe materialul real, îți arăt planul (durată, BPM, tăieturi pe bătaie, refolosiri) și îl aprobi.
+6. Rulez `render` + `verify`; obținem primul MP4 de ~60 s din clipurile tale.
+7. Abia după acceptarea demo-ului real trecem la E2 (export Premiere) și apoi subtitrări/efecte.
 
 ---
 

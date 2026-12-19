@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-E0%20setup-D4AF37?style=for-the-badge&labelColor=050505" alt="Status: E0 setup" />
+  <img src="https://img.shields.io/badge/status-E1%20MVP%20code-D4AF37?style=for-the-badge&labelColor=050505" alt="Status: E1 MVP code" />
   <img src="https://img.shields.io/badge/python-3.11%2B-D4AF37?style=for-the-badge&labelColor=050505" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/node-22.19%2B-D4AF37?style=for-the-badge&labelColor=050505" alt="Node.js 22.19+" />
   <img src="https://img.shields.io/badge/local--first-yes-D4AF37?style=for-the-badge&labelColor=050505" alt="Local-first" />
@@ -42,16 +42,20 @@ predat mai departe în Premiere Pro.
 
 | Etapă | Ce livrăm | Status |
 |---|---|---|
-| **E0** | Repo, schelet Python, `doctor`, identitate vizuală | 🟡 În lucru |
-| **E1** | `scan`, `beats`, `plan`, `render` — montaj pe ritm | ⚪ Următorul |
-| **E2** | Export timeline Premiere (FCP7 XML) | ⚪ Planificat |
+| **E0** | Repo, schelet Python, `doctor`, identitate vizuală | ✅ Finalizat |
+| **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Cod gata · testat pe clipuri sintetice · urmează demo-ul pe clipurile tale |
+| **E2** | Export timeline Premiere (FCP7 XML) | ⚪ Următorul |
 | **E3** | Comenzi din chat + raport de plan | ⚪ Planificat |
 | **E4** | Subtitrări dinamice cu Whisper | ⚪ Planificat |
 | **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
 
+**Verificat local:** 21 teste trec, inclusiv pipeline complet folder → MP4 → verificare
+pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie).
+**În așteptare:** folderul cu filmările reale și piesa aleasă pentru demo-ul de ~60 s.
+
 ---
 
-## Cum va funcționa
+## Cum funcționează
 
 ```text
 clipuri + muzică
@@ -60,17 +64,18 @@ clipuri + muzică
    scan (ffprobe) ──▶ beats (librosa) ──▶ plan (JSON) ──▶ aprobare
                                                             │
                                                             ▼
-                                              render (FFmpeg) ──▶ MP4
+                                              render (FFmpeg) ──▶ MP4 + verify
                                                             │
                                                             ▼
-                                              export XML (Premiere, opțional)
+                                              export XML (Premiere, E2)
 ```
 
 1. **Scan** — metadata fiecărui clip: durată, rezoluție, fps, rotație, audio.
-2. **Beats** — BPM, grid de bătaie, energie și secțiuni.
-3. **Plan** — ce clip, ce porțiune, la ce bătaie; plan JSON editabil.
-4. **Render** — tăiere, concatenare, audio, fade-out, -14 LUFS.
-5. **Export** — MP4 final și, opțional, timeline pentru Premiere.
+2. **Beats** — BPM, grid de bătaie, energie pe bătaie.
+3. **Plan** — ce clip, ce porțiune, la ce bătaie; plan JSON editabil, cu tăieturi pe grid-ul de cadre.
+4. **Render** — tăiere, scalare/crop 16:9, concatenare, loudnorm în două trepte, fade-out, -14 LUFS.
+5. **Verify** — ffprobe + măsurare EBU R128: durată, rezoluție, fps, audio, volum, tăieturi pe bătaie.
+6. **Export** — opțional, timeline XML pentru Premiere 2019 (etapa E2).
 
 ---
 
@@ -86,7 +91,7 @@ python -m venv .venv
 
 ```powershell
 .venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+pip install -e ".[dev,beats]"
 framaflux doctor
 ```
 
@@ -94,13 +99,56 @@ framaflux doctor
 
 ```bash
 source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,beats]"
 framaflux doctor
 ```
 
 `doctor` verifică Python, FFmpeg, ffprobe, libx264, Git, Node.js, GPU și
 pachetele opționale. Tot ce este marcat cu `✗` trebuie rezolvat înainte de
-primul montaj.
+primul montaj. `librosa` este necesar pentru `plan` și `render`.
+
+---
+
+## Comenzi
+
+```powershell
+# 1. Verifică mediul
+framaflux doctor
+
+# 2. Inspectează clipurile și piesa (opțional, pentru diagnostic)
+framaflux scan "C:\cale\catre\clipuri" -o output/scan.json
+framaflux beats "C:\cale\catre\piesa.mp3" -o output/beats.json
+
+# 3. Construiește planul pe ritm (scan + analiză + EDL JSON)
+framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3"
+
+# 4. Randază planul; verificarea pornește automat
+framaflux render output/montaj_plan.json
+
+# 5. Re-verifică oricând un MP4
+framaflux verify output/montaj_60s.mp4 --plan output/montaj_plan.json
+```
+
+Opțiuni utile la `plan`:
+
+| Opțiune | Implicit | Rol |
+|---|---|---|
+| `--target 60` | 60 s | Durata țintă |
+| `--every 2` | 2 | Tăietură la fiecare N bătăi |
+| `--fade-out 1.5` | 1.5 s | Fade-out pentru soundtrack |
+| `--lufs -14` | -14 LUFS | Ținta de volum |
+| `--width 1920 --height 1080 --fps 30` | 1920×1080, 30 fps | Formatul de ieșire |
+| `--name "Nume"` | numele folderului | Numele proiectului și prefixul fișierelor |
+| `--out output/plan.json` | `output/<nume>_plan.json` | Unde se salvează planul JSON |
+| `--config fisier.json` | — | Suprascrie default-urile din `config.example.json` |
+
+Randarea scrie în `output/` (ignorat de Git) atât MP4-ul, cât și raportul
+`*.verify.json`. Originalele nu sunt modificate niciodată.
+
+> **Notă:** pentru 30–40 de clipuri și 60 s, la 120 BPM tăietura la 2 bătăi
+> înseamnă segmente de ~1 s; dacă numărul de segmente depășește numărul de
+> clipuri, planul le reia în ordinea folderului, din porțiuni diferite.
+> Cu `--every 4` segmentele devin ~2 s și clipurile se folosesc o singură dată.
 
 ---
 
@@ -122,11 +170,11 @@ doar în acest proiect. Exemple de comenzi:
 
 ```text
 framaflux/
-├─ src/framaflux/          # CLI, doctor, brand, pipeline
+├─ src/framaflux/          # CLI, doctor, brand, pipeline (scan/beats/plan/render/verify)
 ├─ .opencode/skills/       # skill-uri locale proiectului
 ├─ assets/                 # banner și identitate vizuală
 ├─ docs/                   # prezentare, brand, decizii, backlog
-├─ tests/                  # teste unitare
+├─ tests/                  # teste unitare + integrare pe clipuri sintetice
 ├─ config.example.json     # default-uri editabile
 └─ pyproject.toml
 ```

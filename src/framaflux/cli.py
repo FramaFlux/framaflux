@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
 from . import __tagline__, __version__, brand
+from .beats import analyze_beats, print_beats
+from .config import load_config
 from .doctor import run_doctor
+from .errors import FramaFluxError
+from .plan import build_plan, print_plan, validate_plan
+from .render import render_plan
+from .scan import print_scan, scan_folder, write_json
+from .verify import print_verification, save_report, verify_video
 
 
 def _configure_stdio() -> None:
@@ -20,6 +30,21 @@ def _configure_stdio() -> None:
             reconfigure(encoding="utf-8", errors="replace")
         except (OSError, ValueError):
             pass
+
+
+def _sub(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    help_text: str,
+) -> argparse.ArgumentParser:
+    parser = subparsers.add_parser(name, help=help_text, description=help_text)
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Dezactivează culorile în terminal.",
+    )
+    return parser
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,9 +65,179 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     commands = parser.add_subparsers(dest="command", metavar="comandă")
-    commands.add_parser("doctor", help="Verifică mediul local (Python, FFmpeg, Git, GPU).")
-    commands.add_parser("version", help="Afișează versiunea FramaFlux.")
+
+    _sub(commands, "doctor", "Verifică mediul local (Python, FFmpeg, Git, GPU).")
+    _sub(commands, "version", "Afișează versiunea FramaFlux.")
+
+    p_scan = _sub(commands, "scan", "Scanează un folder de clipuri cu ffprobe.")
+    p_scan.add_argument("folder", help="Folderul cu clipuri video.")
+    p_scan.add_argument("-o", "--out", help="Salvează rezultatul într-un fișier JSON.")
+
+    p_beats = _sub(commands, "beats", "Analizează ritmul unei piese (BPM, bătaie, energie).")
+    p_beats.add_argument("music", help="Fișierul audio (mp3, wav, m4a...).")
+    p_beats.add_argument("-o", "--out", help="Salvează analiza într-un fișier JSON.")
+
+    p_plan = _sub(commands, "plan", "Construiește planul de montaj (EDL JSON) pe ritm.")
+    p_plan.add_argument("folder", help="Folderul cu clipuri video.")
+    p_plan.add_argument("--music", required=True, help="Piesa audio (soundtrack).")
+    p_plan.add_argument("-o", "--out", help="Fișierul plan JSON (implicit output/<nume>_plan.json).")
+    p_plan.add_argument("--name", help="Numele proiectului (implicit numele folderului).")
+    p_plan.add_argument("--target", type=float, help="Durata țintă în secunde (implicit 60).")
+    p_plan.add_argument("--every", type=int, help="Tăietură la fiecare N bătăi (implicit 2).")
+    p_plan.add_argument("--fade-out", type=float, help="Fade-out audio în secunde (implicit 1.5).")
+    p_plan.add_argument("--lufs", type=float, help="Ținta de volum LUFS (implicit -14).")
+    p_plan.add_argument("--width", type=int, help="Lățime (implicit 1920).")
+    p_plan.add_argument("--height", type=int, help="Înălțime (implicit 1080).")
+    p_plan.add_argument("--fps", type=int, help="Cadre pe secundă (implicit 30).")
+    p_plan.add_argument("--order", help="Ordinea clipurilor (implicit folder).")
+    p_plan.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
+
+    p_render = _sub(commands, "render", "Randează un plan JSON în MP4 (FFmpeg).")
+    p_render.add_argument("plan", help="Fișierul plan JSON generat de `framaflux plan`.")
+    p_render.add_argument("-o", "--out", help="Fișierul MP4 de ieșire.")
+    p_render.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="Nu rula verificarea automată după randare.",
+    )
+
+    p_verify = _sub(commands, "verify", "Verifică un MP4 cu ffprobe și măsoară volumul.")
+    p_verify.add_argument("video", help="Fișierul MP4 de verificat.")
+    p_verify.add_argument("--plan", help="Planul JSON pentru comparație (durată, tăieturi).")
+    p_verify.add_argument("-o", "--out", help="Salvează raportul JSON.")
     return parser
+
+
+def _read_json(path: str | Path, label: str) -> dict[str, Any]:
+    source = Path(path)
+    if not source.is_file():
+        raise FramaFluxError(f"{label} nu există: {source}")
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise FramaFluxError(f"Nu pot citi {label.lower()} {source}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise FramaFluxError(f"{label} {source} trebuie să fie un obiect JSON.")
+    return payload
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    scan = scan_folder(args.folder)
+    print_scan(scan)
+    if args.out:
+        saved = write_json(args.out, scan)
+        brand.emit("  " + brand.muted("Scanare salvată: ") + brand.gold(str(saved)))
+        brand.emit()
+    return 0
+
+
+def _cmd_beats(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    analysis = analyze_beats(args.music)
+    print_beats(analysis)
+    if args.out:
+        saved = write_json(args.out, analysis)
+        brand.emit("  " + brand.muted("Analiză salvată: ") + brand.gold(str(saved)))
+        brand.emit()
+    return 0
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    cfg = load_config(args.config)
+    if args.target is not None:
+        cfg["timeline"]["target_duration"] = args.target
+    if args.every is not None:
+        cfg["timeline"]["cut_every_beats"] = args.every
+    if args.order is not None:
+        cfg["timeline"]["order"] = args.order
+    if args.fade_out is not None:
+        cfg["audio"]["fade_out"] = args.fade_out
+    if args.lufs is not None:
+        cfg["audio"]["loudness_lufs"] = args.lufs
+    if args.width is not None:
+        cfg["project"]["width"] = args.width
+    if args.height is not None:
+        cfg["project"]["height"] = args.height
+    if args.fps is not None:
+        cfg["project"]["fps"] = args.fps
+    if args.name:
+        cfg["project"]["name"] = args.name
+
+    brand.emit("  " + brand.muted("› Scanare clipuri..."))
+    scan = scan_folder(args.folder)
+    brand.emit("  " + brand.gold("✓") + " " + brand.cream(f"{scan['clip_count']} clipuri scanate"))
+    brand.emit("  " + brand.muted("› Analiză ritm..."))
+    beat_data = analyze_beats(args.music)
+    bpm_text = f"{beat_data['bpm']:.1f}"
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream(f"{bpm_text} BPM · {beat_data['beat_count']} bătăi · {beat_data['duration']:.1f}s")
+    )
+    plan = build_plan(scan, beat_data, cfg)
+    out_path = Path(args.out) if args.out else Path("output") / f"{plan['project']['slug']}_plan.json"
+    saved = write_json(out_path, plan)
+    print_plan(plan, str(saved))
+    brand.emit(
+        "  "
+        + brand.muted("Următorul pas: ")
+        + brand.gold(f'framaflux render "{saved}"')
+    )
+    brand.emit()
+    return 0
+
+
+def _cmd_render(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan = _read_json(args.plan, "Planul")
+    validate_plan(plan)
+    diag = plan["diagnostics"]
+    brand.emit(
+        "  "
+        + brand.muted("Randez ")
+        + brand.cream(f"{diag['segments']} segmente")
+        + brand.muted(
+            f" · {plan['project']['width']}x{plan['project']['height']} · "
+            f"{plan['project']['fps']} fps · {plan['timeline']['duration']:.2f}s ..."
+        )
+    )
+    result = render_plan(plan, args.out)
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream(f"Randare terminată în {result['elapsed_seconds']:.1f}s")
+        + brand.muted(f" · {result['size_bytes'] / (1024 * 1024):.1f} MB")
+    )
+    brand.emit("  " + brand.muted("Fișier: ") + brand.gold(result["output"]))
+    brand.emit()
+    if args.no_verify:
+        return 0
+
+    out_path = Path(result["output"])
+    report = verify_video(out_path, plan)
+    report_path = out_path.with_suffix(".verify.json")
+    save_report(report, report_path)
+    print_verification(report)
+    brand.emit("  " + brand.muted("Raport: ") + brand.gold(str(report_path)))
+    brand.emit()
+    return 0 if report["ok"] else 1
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan = _read_json(args.plan, "Planul") if args.plan else None
+    if plan is not None:
+        validate_plan(plan)
+    report = verify_video(args.video, plan)
+    if args.out:
+        saved = save_report(report, args.out)
+        brand.emit("  " + brand.muted("Raport salvat: ") + brand.gold(str(saved)) if saved else "")
+    print_verification(report)
+    return 0 if report["ok"] else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -50,21 +245,48 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.no_color:
+    if getattr(args, "no_color", False):
         brand.set_color(False)
 
-    if args.command == "doctor":
-        return run_doctor()
+    try:
+        if args.command == "doctor":
+            return run_doctor()
 
-    if args.command == "version":
-        print(f"{brand.bright('FramaFlux')} {brand.cream(__version__)}")
-        print(brand.muted(__tagline__))
-        return 0
+        if args.command == "version":
+            brand.emit(f"{brand.bright('FramaFlux')} {brand.cream(__version__)}")
+            brand.emit(brand.muted(__tagline__))
+            return 0
 
-    print(brand.banner())
+        if args.command == "scan":
+            return _cmd_scan(args)
+
+        if args.command == "beats":
+            return _cmd_beats(args)
+
+        if args.command == "plan":
+            return _cmd_plan(args)
+
+        if args.command == "render":
+            return _cmd_render(args)
+
+        if args.command == "verify":
+            return _cmd_verify(args)
+
+    except FramaFluxError as exc:
+        brand.emit()
+        brand.emit("  " + brand.style(brand.FAIL, brand.ERROR) + " " + brand.error(str(exc)))
+        brand.emit()
+        return 1
+    except KeyboardInterrupt:  # pragma: no cover
+        brand.emit()
+        brand.emit("  " + brand.warn("Întrerupt de utilizator."))
+        return 130
+
+    brand.emit(brand.banner())
     parser.print_help()
-    print()
-    print("  " + brand.muted("Începe cu: ") + brand.gold("framaflux doctor"))
+    brand.emit()
+    brand.emit("  " + brand.muted("Începe cu: ") + brand.gold("framaflux doctor"))
+    brand.emit()
     return 0
 
 

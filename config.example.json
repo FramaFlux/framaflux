@@ -1,27 +1,31 @@
 {
   "project": {
-    "name": "demo",
+    "name": null,
     "aspect": "16:9",
     "width": 1920,
     "height": 1080,
     "fps": 30
   },
   "timeline": {
-    "target_duration": 60,
+    "target_duration": 60.0,
     "cut_every_beats": 2,
     "order": "folder",
-    "min_clip_seconds": 1.2,
-    "max_clip_seconds": 4.0,
-    "avoid_repeats": true
+    "min_clip_seconds": 0.5,
+    "max_clip_seconds": 5.0,
+    "duration_tolerance": 5.0
   },
   "audio": {
     "fade_out": 1.5,
-    "loudness_lufs": -14.0
+    "loudness_lufs": -14.0,
+    "true_peak": -1.5,
+    "lra": 11.0
   },
   "render": {
     "video_codec": "libx264",
     "crf": 18,
-    "preset": "medium"
+    "preset": "medium",
+    "audio_bitrate": "192k",
+    "audio_rate": 48000
   },
   "premiere": {
     "enabled": false,

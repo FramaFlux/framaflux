@@ -5,9 +5,9 @@ Black is the stage. Gold is the light.
 
 from __future__ import annotations
 
+import builtins
 import os
 import sys
-from typing import Optional
 
 # ── Palette ────────────────────────────────────────────────────────────────
 # Truecolor ANSI. Kept in one place so every command speaks the same language.
@@ -23,10 +23,10 @@ MUTED = "\033[38;2;154;154;154m"        # #9A9A9A — secondary text
 ERROR = "\033[38;2;229;72;77m"          # #E5484D — errors
 WARN = "\033[38;2;224;164;88m"          # #E0A458 — warnings
 
-_color: Optional[bool] = None
+_color: bool | None = None
 
 
-def set_color(enabled: Optional[bool]) -> None:
+def set_color(enabled: bool | None) -> None:
     """Force color on/off, or pass None to auto-detect."""
     global _color
     _color = enabled
@@ -42,7 +42,7 @@ def color_enabled() -> bool:
         return True
     try:
         return sys.stdout.isatty()
-    except Exception:
+    except Exception:  # noqa: BLE001 - stdout may be replaced by non-file objects
         return False
 
 
@@ -148,3 +148,8 @@ def banner() -> str:
 
 def section(title: str) -> str:
     return "\n" + "  " + bright(title) + "\n" + "  " + deep("-" * 46)
+
+
+def emit(*values: object, **kwargs: object) -> None:
+    """Print safely on consoles that are not UTF-8 aware (Windows cp1252, cp437)."""
+    builtins.print(*(safe(str(value)) for value in values), **kwargs)
