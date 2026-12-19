@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "framaflux"
+version = "0.1.0"
+description = "FramaFlux — local-first AI video editing, orchestrated from chat."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "FramaFlux" }]
+keywords = ["video", "editing", "ffmpeg", "beat-sync", "ai", "local-first"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+]
+dependencies = []
+
+[project.optional-dependencies]
+beats = ["librosa>=0.10", "soundfile>=0.12", "numpy>=1.26"]
+whisper = ["faster-whisper>=1.0"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+framaflux = "framaflux.cli:main"
+fflux = "framaflux.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

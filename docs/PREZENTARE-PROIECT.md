@@ -1,0 +1,318 @@
+# FramaFlux — Prezentare de proiect
+
+**Document:** v0.2 — draft pentru aprobare  
+**Data:** 19 decembrie 2026  
+**Autor:** echipa de proiect (utilizator + OpenCode)  
+**Status:** E0 în lucru — schelet local creat, așteptăm conectarea repository-ului GitHub
+
+> **Black is the stage. Gold is the light.**  
+> *Edit video at the speed of thought!*
+
+---
+
+## 1. Rezumat executiv
+
+**FramaFlux** este un program local care transformă un folder cu 30–40 de clipuri scurte (6–7 secunde fiecare) într-un montaj de aproximativ 60 de secunde, cu tăieturi sincronizate pe ritmul unei piese. Rezultatul este un fișier MP4 gata de distribuit și, opțional, un timeline care se deschide direct în Adobe Premiere Pro.
+
+Programul este construit pe componente open-source dovedite — FFmpeg pentru prelucrarea video, librosa pentru analiza ritmului, Whisper pentru transcriere și HyperFrames pentru efecte și subtitrări animate — și este controlat din chat printr-un skill dedicat. Nu reinventăm un editor video complet; construim partea care lipsește: **montajul automat, reproductibil și ușor de ajustat**.
+
+**Propunerea de valoare:** din folderul de filmări în montajul final, în câteva minute, cu ritmul dat de muzică, fără upload în cloud și fără muncă manuală repetitivă.
+
+### 1.1. Identitate vizuală
+
+Logo-ul creat de proprietar definește direcția întregului produs:
+
+- litera **F** construită din bandă de film, cu perforații;
+- **inel auriu** cu reflex metalic, ca un obiectiv de cameră;
+- wordmark uppercase, spațiere largă: **FRAMAFLUX**;
+- tagline: **„Edit video at the speed of thought!”**;
+- fundal negru profund, accente aurii, fără culori secundare.
+
+Paleta și regulile complete sunt în [`BRAND.md`](BRAND.md). Aplicația, CLI-ul,
+README-ul și landing page-ul folosesc aceeași identitate: negru ca scenă, auriu
+ca lumină.
+
+---
+
+## 2. Context și problemă
+
+### Situația actuală
+- 30–40 de clipuri filmate, de 6–7 secunde fiecare, stau într-un folder.
+- Montajul manual presupune selecție, tăiere, aliniere pe muzică și verificare — muncă repetitivă de fiecare dată.
+- Instrumentele AI existente sunt orientate spre altceva: talking-head, clipuri lungi tăiate în shorts, generare de video din text sau platforme SaaS cu upload.
+
+### Problema pe care o rezolvăm
+> Cum transformăm rapid un set de clipuri brute într-un montaj coerent, ritmat de muzică, care poate fi ajustat în limbaj natural și predat mai departe unui editor profesionist?
+
+### De ce acum
+- Componentele necesare sunt mature și gratuite: FFmpeg, HyperFrames, Whisper, librosa.
+- Agenții AI pot scrie și rula cod local, deci pot controla un pipeline video fără interfață grafică complexă.
+- Laptopul actual are resursele necesare: Node 24, FFmpeg 9, Python 3.14, GPU GTX 1650 4 GB.
+
+---
+
+## 3. Viziune și obiective
+
+### Viziune
+> „Pun clipurile într-un folder, spun ce piesă vreau și ce ritm, iar montajul apare gata tăiat — apoi îl rafinez din chat.”
+
+### Obiective măsurabile pentru MVP
+| # | Obiectiv | Criteriu de succes |
+|---|---|---|
+| O1 | Montaj automat dintr-un folder | 30+ clipuri + o piesă → MP4 de 55–65 s, 1080p, fără erori |
+| O2 | Sincronizare pe ritm | ≥ 90% dintre tăieturi cad pe o bătaie (toleranță ±1 cadru la 30 fps) |
+| O3 | Performanță acceptabilă | Randare ≤ 5 minute pentru un montaj de 60 s pe laptopul actual |
+| O4 | Reproductibilitate | Același input + aceleași opțiuni → același plan de montaj |
+| O5 | Predare către Premiere | Export XML care se deschide în Premiere Pro CC 2019 fără erori |
+| O6 | Control din chat | Cel puțin 5 comenzi naturale: folder, piesă, durată, ritm, ordine |
+
+---
+
+## 4. Ce livrăm
+
+### 4.1. În scope — MVP
+- Scanarea automată a clipurilor (durată, rezoluție, fps, rotație, audio).
+- Analiza piesei: BPM, bătaie, energie, secțiuni.
+- Generarea unui plan de montaj editabil (fișier JSON).
+- Randarea montajului cu tăieturi pe ritm, fără efecte.
+- Adăugarea coloanei sonore, fade-out și normalizare de volum.
+- Export opțional de timeline pentru Premiere Pro 2019.
+- Un skill de chat care rulează întregul flux.
+
+### 4.2. În scope — etape ulterioare
+- Subtitrări dinamice (transcriere Whisper + randare ASS/SRT).
+- Efecte și tranziții: flash pe bătaie, zoom punch-in, shake, titluri.
+- Variantă verticală 9:16 pentru TikTok/Reels.
+- Descărcare de B-roll/muzică cu yt-dlp (opțional).
+- Integrare MCP cu Premiere, dacă se face upgrade la 2020+.
+
+### 4.3. În afara scope-ului (deocamdată)
+- Generare de video AI (text-to-video, avatare).
+- Randare în cloud sau colaborare în timp real.
+- Editor grafic complet cu timeline vizual.
+- Recunoaștere vizuală avansată (scene, fețe, obiecte).
+- Publicare automată pe rețele sociale.
+
+---
+
+## 5. Fluxul de lucru
+
+```
+┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+│   CLIPURI   │────▶│    SCAN     │────▶│    BEATS    │────▶│    PLAN     │
+│  + MUZICĂ   │     │  (ffprobe)  │     │  (librosa)  │     │  (EDL JSON) │
+└─────────────┘     └─────────────┘     └─────────────┘     └──────┬──────┘
+                                                                     │
+┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌──────▼──────┐
+│  PREMIERE   │◀────│   VERIFY    │◀────│   RENDER    │◀────│   APROBARE  │
+│  (XML opț.) │     │  (ffprobe)  │     │  (FFmpeg)   │     │   (utiliz.) │
+└─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
+```
+
+1. **Input** — folderul cu clipuri și fișierul audio.
+2. **Scan** — extragem metadatele fiecărui clip.
+3. **Beats** — detectăm bătaile și energia piesei.
+4. **Plan** — decidem ce clip intră, ce porțiune și la ce bătaie se taie.
+5. **Aprobare** — planul poate fi citit și modificat înainte de randare.
+6. **Render** — FFmpeg taie, concatenă, montează audio și normalizează.
+7. **Verify** — verificăm durata, rezoluția, audio și alinierea tăieturilor.
+8. **Export** — opțional, timeline XML pentru Premiere.
+
+---
+
+## 6. Arhitectură tehnică
+
+### 6.1. Componente
+
+| Componentă | Rol | Tehnologie | De ce |
+|---|---|---|---|
+| CLI `framaflux` | Interfața principală | Python 3.14 | Simplu de rulat, testat și integrat în chat |
+| Scanare | Metadate clipuri | FFmpeg / ffprobe | Standard, rapid, fără dependențe grele |
+| Analiză ritm | BPM, bătaie, energie | librosa | Matura, precisă, rulează local |
+| Planificare | EDL JSON | Python | Determinism și editare ușoară |
+| Randare | Tăiere, concatenare, audio | FFmpeg | Fiabil, rapid, control precis la cadru |
+| Subtitrări | Transcriere cu timestamps | faster-whisper | Local, română, word-level timing |
+| Efecte | Overlay-uri și animații | HyperFrames | HTML → MP4, potrivit pentru agenți |
+| Export NLE | Timeline Premiere/DaVinci | FCP7 XML (xmeml) | Compatibil cu Premiere 2019 |
+| Chat | Comenzi în limbaj natural | OpenCode skills | Flux controlat, fără UI dedicat |
+
+### 6.2. Principii de design
+- **Local-first:** fără upload, fără chei API pentru MVP.
+- **Determinist:** planul JSON este sursa de adevăr; aceleași inputuri produc același rezultat.
+- **Separat de alte proiecte:** repo nou, folder nou, skill-uri locale proiectului.
+- **Extensibil:** fiecare etapă adaugă module fără să rescrie miezul.
+- **Verificabil:** fiecare randare are un raport de verificare.
+
+### 6.3. Mediu actual validat
+- Windows, Node.js 24.20, npm 11.19.
+- FFmpeg 9.0.2 full build, ffprobe disponibil.
+- Python 3.14.6, pip 26.1.2.
+- Git 2.56.
+- NVIDIA GTX 1650, 4 GB.
+- Adobe Premiere Pro CC 2019 (13.1.3).
+
+---
+
+## 7. Tehnologii și licențe
+
+| Componentă | Licență | Utilizare | Observații |
+|---|---|---|---|
+| FFmpeg (build Gyan) | GPL (build complet) | Executabil separat | Verificăm obligațiile la distribuire |
+| HyperFrames | Apache-2.0 | Efecte, subtitrări animate | Permisiv, cu atribuire |
+| librosa | ISC | Analiză audio | Permisiv |
+| faster-whisper | MIT | Transcriere | Model Whisper MIT |
+| yt-dlp | Unlicense | Descărcare (opțional) | Respectăm termenii platformelor |
+| MakeMyClip/editor | MIT | Referință pentru XML/timeline | Nu copiem fără atribuire |
+| beat-synced-edit | MIT | Inspirație pentru planificare | Atribuire dacă refolosim cod |
+| Pireel | AGPL-3.0 | **Nu** îl folosim ca bază | Licență restrictivă pentru derivare |
+
+**Regulă:** codul nostru rămâne al nostru; unde refolosim idei sau fragmente, adăugăm atribuire și respectăm licența.
+
+---
+
+## 8. Roadmap pe etape
+
+| Etapă | Livrabile | Criterii de acceptare | Estimare orientativă |
+|---|---|---|---|
+| **E0. Setup** | Repo nou, schelet proiect, `README`, `.gitignore`, venv, `framaflux doctor` | `framaflux doctor` trece pe laptopul actual | 0,5 sesiune |
+| **E1. MVP montaj pe ritm** | `scan`, `beats`, `plan`, `render` | MP4 de 55–65 s, tăieturi pe bătaie, audio mixat | 1–2 sesiuni |
+| **E2. Export Premiere** | `export-premiere` + test de import | Timeline-ul se deschide în Premiere 2019 | 0,5–1 sesiune |
+| **E3. Chat** | Skill OpenCode + 5 comenzi | Demo end-to-end din chat | 0,5 sesiune |
+| **E4. Subtitrări** | Whisper + SRT/ASS + burn-in | Text sincronizat, diacritice românești corecte | 1 sesiune |
+| **E5. Efecte** | 3 efecte parametrizabile cu HyperFrames | Flash, zoom, titlu — aplicabile pe bătaie | 1–2 sesiuni |
+| **E6. Opțional** | Vertical 9:16, yt-dlp, MCP Premiere | Funcțional, documentat | După E5 |
+
+> Estimările sunt orientative și depind de calitatea clipurilor, de piesa aleasă și de numărul de ajustări.
+
+---
+
+## 9. Integrarea cu Adobe Premiere Pro
+
+### Situația detectată
+- Pe laptop este instalat **Premiere Pro CC 2019, versiunea 13.1.3**.
+- Serverele MCP pentru Premiere cer **Premiere 2020+**, deci nu se conectează direct la 2019.
+
+### Soluția pentru MVP
+- Programul generează un **proiect XML FCP7 (xmeml)** cu clipurile tăiate, pe track-uri separate, plus soundtrack-ul.
+- Fișierul se deschide în Premiere 2019 ca timeline gata de finisat.
+- Exportul este un fișier nou; **nu modificăm proiecte Premiere existente**.
+
+### Test de acceptare
+- Un timeline de 10 clipuri + audio se deschide corect în Premiere 2019.
+- Tăieturile și duratele coincid cu planul JSON.
+- Dacă XML-ul nu se comportă identic, avem fallback pe EDL.
+
+### Perspectivă
+- La un upgrade la Premiere 2025/2026, se poate adăuga control direct din chat prin MCP.
+
+---
+
+## 10. Calitate și testare
+
+- **Teste unitare** pentru planificare: aliniere pe bătaie, durată totală, evitarea repetării aceluiași clip.
+- **Test de integrare** cu clipuri sintetice (bare de culoare + metronom), fără media cu drepturi.
+- **Verificare automată** a output-ului cu ffprobe: durată, rezoluție, fps, audio, loudness.
+- **`--dry-run`** pentru a vedea planul fără randare.
+- **Logging** clar pentru fiecare etapă.
+- **QA manual** pe un set real de clipuri, înainte de fiecare demo.
+
+---
+
+## 11. Riscuri și mitigări
+
+| Risc | Impact | Măsură de atenuare |
+|---|---|---|
+| Detectarea ritmului greșită pe piese complexe | Tăieturi nealiniate | Override manual BPM/offset; plan JSON editabil |
+| Incompatibilitate Python 3.14 cu unele pachete | Blocaj la instalare | Validăm devreme; fallback pe venv Python 3.12 |
+| GPU 4 GB insuficient pentru Whisper mare | Transcriere lentă | Model small/medium, fallback CPU |
+| Muzică fără drepturi de utilizare | Problemă legală | Folosim doar piese deținute/licențiate de utilizator |
+| Diferențe de import XML în Premiere 2019 | Timeline incorect | Test devreme; fallback EDL |
+| Clipuri nepotrivite ca luminozitate/compunere | Montaj neuniform | Scor de calitate și listă de excluderi (etapă ulterioară) |
+| Spațiu pe disc și timp de randare | Frânare | Opțiune de scalare/proxy și curățare temp |
+| Diacritice și căi Windows | Erori de encoding | `pathlib`, UTF-8, teste cu nume românești |
+
+---
+
+## 12. Structura repository-ului
+
+```
+framaflux/
+├─ README.md
+├─ LICENSE
+├─ pyproject.toml
+├─ .gitignore
+├─ config.example.json
+├─ src/framaflux/
+│  ├─ cli.py
+│  ├─ doctor.py
+│  ├─ brand.py
+│  ├─ scan.py
+│  ├─ beats.py
+│  ├─ plan.py
+│  ├─ render.py
+│  ├─ premiere.py
+│  └─ verify.py
+├─ .opencode/skills/framaflux/SKILL.md
+├─ assets/
+│  └─ banner.svg
+├─ docs/
+│  ├─ PREZENTARE-PROIECT.md
+│  ├─ BRAND.md
+│  ├─ DECISIONS.md
+│  └─ BACKLOG.md
+├─ tests/
+└─ examples/        # mostre mici, fără media mare
+```
+
+**Reguli pentru repo:**
+- Media (clipuri, muzică, randări) nu se urcă pe GitHub.
+- `.gitignore` exclude `media/`, `output/`, `*.mp4`, `*.wav`, `*.mp3`.
+- Fiecare etapă are un commit clar și un demo.
+
+---
+
+## 13. Mod de lucru
+
+- **Iterativ:** o etapă = un livrabil + un demo + acceptare.
+- **Transparent:** planul și deciziile sunt documentate în repo.
+- **Controlat:** tu aprobi rezultatul; eu propun îmbunătățiri.
+- **Separat:** nu atingem proiectul `omnimedia-insights`; repo, folder și skill-uri distincte.
+- **Backlog viu:** ideile noi intră în `docs/BACKLOG.md`, nu în mijlocul etapei curente.
+
+---
+
+## 14. Decizii de confirmat
+
+| Decizie | Default propus | Alternativă |
+|---|---|---|
+| Nume repo | `framaflux` | alt nume ales de tine |
+| Vizibilitate | Privat | Public |
+| Cont GitHub | Același cont | Alt cont/organizație |
+| Format | 16:9, 1080p | 9:16 vertical |
+| Durată | 60 s (55–65) | altă durată |
+| Ritm | Tăietură la 2 bătăi | fiecare bătaie / pe energie |
+| Ordine clipuri | Ordinea din folder | selecție automată după energie |
+| Subtitrări | Doar dacă există voce | titluri/text pe ecran |
+| Premiere | Export XML, rămâne 2019 | upgrade + MCP |
+| Skill-uri | Locale proiectului | globale |
+
+---
+
+## 15. Următorii pași imediați
+
+1. **Confirmi deciziile** din tabelul de mai sus (sau spui „merg pe default”).
+2. Creez repository-ul nou și scheletul proiectului.
+3. Rulez `framaflux doctor` și primul test cu 2–3 clipuri.
+4. Facem demo-ul MVP: folder + piesă → MP4 de ~60 s.
+5. Abia după acceptarea MVP-ului trecem la subtitrări și efecte.
+
+---
+
+## 16. Glosar
+
+- **BPM** — bătăi pe minut; viteza piesei.
+- **Beat grid** — lista momentelor (în secunde) în care cade fiecare bătaie.
+- **EDL** — edit decision list; planul care spune ce clip, ce porțiune și unde se pune.
+- **LUFS** — unitate de măsurare a volumului perceput; platformele cer aproximativ -14 LUFS.
+- **xmeml** — formatul XML de timeline folosit de Final Cut Pro 7, importat și de Premiere.
+- **MCP** — protocol prin care un agent AI controlează o aplicație externă.
