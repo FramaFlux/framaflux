@@ -3,8 +3,8 @@
 **Document:** v0.3 — plan aprobat, în execuție  
 **Data:** 19 decembrie 2026  
 **Autor:** echipa de proiect (utilizator + OpenCode)  
-**Status:** E0 finalizat · E1 implementat și testat pe material sintetic · FramaFlux Studio local funcțional · urmează demo-ul pe clipurile reale, decizia de vizibilitate GitHub și E2  
-**Repo:** <https://github.com/FramaFlux/framaflux> (privat)
+**Status:** E0 finalizat · E1 implementat și testat pe material sintetic · FramaFlux Studio local funcțional · repo public + GitHub Pages activ (20 dec 2026) · urmează demo-ul pe clipurile reale și E2  
+**Repo:** <https://github.com/FramaFlux/framaflux> (public) · **Site:** <https://framaflux.github.io/framaflux/> (GitHub Pages)
 
 > **Black is the stage. Gold is the light.**  
 > *Edit video at the speed of thought!*
@@ -317,7 +317,7 @@ framaflux/
 | Decizie | Default propus | Alternativă |
 |---|---|---|
 | Nume repo | `framaflux` | alt nume ales de tine |
-| Vizibilitate | Privat | Public |
+| Vizibilitate | Public (din 20 dec 2026), GitHub Pages activ | Privat până la lansare |
 | Cont GitHub | Același cont | Alt cont/organizație |
 | Format | 16:9, 1080p | 9:16 vertical |
 | Durată | 60 s (55–65) | altă durată |
@@ -335,7 +335,7 @@ framaflux/
 2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 30 de teste trec.
 3. ~~Implementez pipeline-ul E1.~~ ✅ `scan`, `beats`, `plan`, `render`, `verify`.
 4. ~~Construiesc interfața web locală.~~ ✅ `framaflux studio` — flux complet din browser, testat end-to-end pe material sintetic.
-5. **De confirmat:** facem repository-ul public pentru a activa GitHub Pages acum, sau păstrăm privat până la lansarea `framaflux.ro`? (planul GitHub Free nu permite Pages pe repo privat)
+5. ~~De confirmat vizibilitatea GitHub.~~ ✅ 20 dec 2026: repo public, GitHub Pages activ la <https://framaflux.github.io/framaflux/>.
 6. **Primești de la tine:** calea folderului cu cele 30–40 de clipuri și a piesei audio.
 7. Rulez `plan` pe materialul real (sau îl încarci direct în Studio), îți arăt planul (durată, BPM, tăieturi pe bătaie, refolosiri) și îl aprobi.
 8. Rulez `render` + `verify`; obținem primul MP4 de ~60 s din clipurile tale.

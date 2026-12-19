@@ -3,10 +3,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-E1%20%2B%20Studio%20local-D4AF37?style=for-the-badge&labelColor=050505" alt="Status: E1 + Studio local" />
-  <img src="https://img.shields.io/badge/python-3.11%2B-D4AF37?style=for-the-badge&labelColor=050505" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/node-22.19%2B-D4AF37?style=for-the-badge&labelColor=050505" alt="Node.js 22.19+" />
-  <img src="https://img.shields.io/badge/local--first-yes-D4AF37?style=for-the-badge&labelColor=050505" alt="Local-first" />
+  <a href="https://framaflux.github.io/framaflux/"><img src="https://img.shields.io/badge/site-framaflux.github.io-D4AF37?style=for-the-badge&labelColor=050505" alt="Site: framaflux.github.io/framaflux" /></a>
+  <img src="https://img.shields.io/badge/repo-public-D4AF37?style=for-the-badge&labelColor=050505" alt="Repo public" />
   <img src="https://img.shields.io/badge/license-TBD-D4AF37?style=for-the-badge&labelColor=050505" alt="License: TBD" />
 </p>
 
@@ -56,6 +54,8 @@ pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie) ș
 fluxul complet din Studio (plan → randare → verificare din browser).
 **În așteptare:** folderul cu filmările reale și piesa aleasă pentru demo-ul de ~60 s.
 
+**Site public:** <https://framaflux.github.io/framaflux/> · **Repo:** public din 20 dec 2026.
+
 ---
 
 ## FramaFlux Studio (interfață web locală)
@@ -70,17 +70,16 @@ pe bătaie, cu posibilitatea de a regenera planul) → **Randare** (progres, pla
 video, descărcare MP4 și verificările automate). Totul rulează pe calculatorul
 tău; clipurile nu pleacă nicăieri în modul local.
 
-Interfața este separată complet de motor printr-un API REST (`/api/health`,
-`/api/projects`, `/api/uploads`, `/api/projects/{id}/render`...). Aceeași
-interfață și același API pot fi găzduite ulterior pe `framaflux.ro` cu modul
-`cloud` (doar upload, fără acces la foldere de pe server) — fără rescriere.
+🌐 **Site public:** <https://framaflux.github.io/framaflux/> (GitHub Pages, din `docs/`)
+· 💻 **Cod:** <https://github.com/FramaFlux/framaflux> (public)
+· 🚀 **Cloud planificat:** `framaflux.ro` (aceeași interfață + API)
 
-> **De ce nu GitHub Pages acum?** Repository-ul este privat, iar pe planul
-> GitHub Free, Pages nu este disponibil pentru repository-uri private. Pagina de
-> prezentare este pregătită în `docs/index.html` și poate fi publicată imediat
-> ce repo-ul devine public (sau pe un plan plătit) / la lansarea
-> `framaflux.ro`. Până atunci, „interfața pe GitHub” este acest README + Studio
-> local. Vezi `docs/DECISIONS.md` (D016–D020).
+Interfața este separată complet de motor printr-un API REST (`/api/health`,
+`/api/projects`, `/api/uploads`, `/api/projects/{id}/render`...). Astăzi rulează
+local, în browserul tău; aceeași interfață și același API pot fi găzduite
+ulterior pe `framaflux.ro` cu modul `cloud` (doar upload, fără acces la foldere
+de pe server) — fără rescriere. Decizia și pașii sunt în `docs/DECISIONS.md`
+(D016–D021).
 
 | Plan pe bătaie | Randare + verificare |
 |---|---|
@@ -228,7 +227,8 @@ framaflux/
 - [Ghid de brand](docs/BRAND.md) — paletă, tipografie, logo, ton.
 - [Decizii](docs/DECISIONS.md) — jurnalul deciziilor.
 - [Backlog](docs/BACKLOG.md) — idei pentru etapele următoare.
-- [Landing page](docs/index.html) — conceptul vizual black & gold.
+- [Landing page](https://framaflux.github.io/framaflux/) — site-ul public
+  black & gold (sursa: `docs/index.html`).
 
 ---
 
@@ -244,5 +244,7 @@ framaflux/
 
 ## Licență
 
-Licența urmează să fie confirmată. Până atunci, repository-ul este privat și
-codul nu se distribuie fără acordul proprietarului.
+Repository-ul este public din 20 decembrie 2026 (transparență, GitHub Pages și
+pregătirea lansării). Licența de utilizare și redistribuire urmează să fie
+confirmată; până atunci, toate drepturile rămân rezervate proprietarului.
+Media utilizatorilor nu este niciodată publicată în repo.

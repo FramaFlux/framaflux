@@ -135,10 +135,10 @@ Ask before changing them globally; per-run CLI flags are fine.
 - The Studio frontend is a static app and the API is versioned under `/api/*`;
   keep them decoupled so `framaflux.ro` can reuse both. Never hardcode local
   filesystem paths into the frontend.
-- The repo is private for now; GitHub Pages is not available on GitHub Free
-  for private repos. `docs/index.html` is the ready landing page for when the
-  repo goes public or the domain is launched. Do not make the repo public
-  without the user's explicit decision.
+- The repo is **public** since 2026-12-20 and GitHub Pages is enabled from
+  `main` / `docs/` at https://framaflux.github.io/framaflux/ (D021). Keep
+  internal `.md` links on the landing page pointing to GitHub blob URLs. Never
+  commit media or Studio data (`studio_data/`, `output/`, `*.mp4`...).
 
 ## Brand references
 
