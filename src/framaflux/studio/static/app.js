@@ -731,6 +731,27 @@
     }
   };
 
+  const downloadReport = async () => {
+    if (!state.project?.id) return;
+    try {
+      const project = await api(`/api/projects/${encodeURIComponent(state.project.id)}`);
+      state.project = project;
+      if (!project.report_url || !project.plan) {
+        toast("Planul nu este încă generat.", true);
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = `${project.report_url}?v=${Date.now()}`;
+      link.download = `${project.plan?.project?.slug || "framaflux"}_raport.md`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast("Raportul planului (Markdown) descărcat: segmente, tăieturi pe ritm, motive și pașii următori.");
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+
   const downloadPremiere = async () => {
     if (!state.project?.id) return;
     try {
@@ -790,6 +811,7 @@
     $("#retryBtn").addEventListener("click", () => connect());
     $("#premiereBtn").addEventListener("click", downloadPremiere);
     $("#planPremiereBtn").addEventListener("click", downloadPremiere);
+    $("#planReportBtn").addEventListener("click", downloadReport);
     $("#downloadBtn").addEventListener("click", async (event) => {
       if (!state.project?.id) return;
       event.preventDefault();

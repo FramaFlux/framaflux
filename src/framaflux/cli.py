@@ -17,6 +17,7 @@ from .errors import FramaFluxError
 from .plan import build_plan, print_plan, validate_plan
 from .premiere import export_premiere
 from .render import render_plan
+from .report import export_report
 from .scan import print_scan, scan_folder, write_json
 from .verify import print_verification, save_report, verify_video
 
@@ -119,6 +120,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("video", help="Fișierul MP4 de verificat.")
     p_verify.add_argument("--plan", help="Planul JSON pentru comparație (durată, tăieturi).")
     p_verify.add_argument("-o", "--out", help="Salvează raportul JSON.")
+
+    p_report = _sub(
+        commands,
+        "report",
+        "Generează raportul Markdown al planului (de citit înainte de randare).",
+    )
+    p_report.add_argument("plan", help="Fișierul plan JSON generat de `framaflux plan`.")
+    p_report.add_argument(
+        "-o",
+        "--out",
+        help="Fișierul Markdown de ieșire (implicit output/<nume>_raport.md).",
+    )
 
     p_premiere = _sub(
         commands,
@@ -291,6 +304,34 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan = _read_json(args.plan, "Planul")
+    validate_plan(plan)
+    out_path = export_report(plan, args.out, plan_path=args.plan)
+    diag = plan["diagnostics"]
+    timeline = plan["timeline"]
+    project = plan["project"]
+    brand.emit("  " + brand.gold("✓") + " " + brand.cream(f"Raport plan generat: {out_path}"))
+    brand.emit(
+        "  "
+        + brand.muted(
+            f"{diag['segments']} segmente · {diag['cuts']} tăieturi, "
+            f"{diag['cuts_on_beat']}/{diag['cuts']} pe ritm "
+            f"({diag['on_beat_ratio'] * 100:.0f}%) · {timeline['duration']:.2f}s · "
+            f"{project['width']}x{project['height']} · {project['fps']} fps · "
+            f"{diag['bpm']:.1f} BPM"
+        )
+    )
+    for warning in diag.get("warnings", []):
+        brand.emit("  " + brand.warn("! " + warning))
+    brand.emit(
+        "  " + brand.muted("Următorul pas: ") + brand.gold(f'framaflux render "{args.plan}"')
+    )
+    brand.emit()
+    return 0
+
+
 def _cmd_export_premiere(args: argparse.Namespace) -> int:
     brand.emit(brand.banner())
     plan = _read_json(args.plan, "Planul")
@@ -370,6 +411,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "verify":
             return _cmd_verify(args)
+
+        if args.command == "report":
+            return _cmd_report(args)
 
         if args.command == "export-premiere":
             return _cmd_export_premiere(args)

@@ -1,6 +1,6 @@
 ---
 name: FramaFlux
-description: Local-first, beat-synced video montage. Use when the user asks to assemble clips from a folder into a ~60s MP4 on a soundtrack, export a Premiere timeline, add dynamic captions or effects, or run FramaFlux commands such as doctor, scan, beats, plan, render or verify.
+description: Local-first, beat-synced video montage. Use when the user asks to assemble clips from a folder into a ~60s MP4 on a soundtrack, export a Premiere timeline, add dynamic captions or effects, or run FramaFlux commands such as doctor, scan, beats, plan, report, render, verify or export-premiere.
 ---
 
 # FramaFlux
@@ -22,7 +22,7 @@ timeline.
    user explicitly chooses).
 4. Before rendering, show the plan (segments, duration, cut count, adaptive
    rhythm/spacing, beat alignment, clip order, highlight interest, warnings)
-   and ask for approval.
+   or its Markdown report (`framaflux report`) and ask for approval.
 5. Keep the brand: black stage, gold light, uppercase wordmark, tagline
    `Edit video at the speed of thought!`. User-facing text in Romanian.
 6. Use the project venv: `.venv\Scripts\framaflux.exe` on Windows,
@@ -37,14 +37,35 @@ framaflux studio                                   # local web UI at http://127.
 framaflux scan  "<clip folder>" -o output/scan.json
 framaflux beats "<music file>" -o output/beats.json
 framaflux plan  "<clip folder>" --music "<music>"  # scan + beats + EDL JSON
-framaflux render output/<slug>_plan.json           # MP4 + automatic verify
+framaflux report output/<slug>_plan.json            # Markdown plan report (review before render)
+framaflux render output/<slug>_plan.json            # MP4 + automatic verify
 framaflux verify output/<slug>_60s.mp4 --plan output/<slug>_plan.json
+framaflux export-premiere output/<slug>_plan.json   # FCP7 XML for Premiere
 ```
+
+Chat commands (`.opencode/commands/`) run these from natural language:
+
+- `/montaj <folder> [piesă] [durată] [ritm] [ordine]` — plan → report → wait
+  for explicit approval → render + verify. This is the full end-to-end flow.
+- `/planifica <folder> [piesă] [opțiuni]` — plan + Markdown report only, no
+  render; use it to review and approve.
+- `/randeaza [plan.json]` — render an approved plan (latest `output/*_plan.json`
+  if no path is given) and report verification.
+- `/premiere [plan.json]` — export the Premiere FCP7 XML timeline.
+- `/verifica [video.mp4] [plan.json]` — verify a rendered MP4.
+
+The five natural parameters are: **folder** (clip directory), **piesă**
+(soundtrack path or filename), **durată** (`--target`, default 60 s), **ritm**
+(`--cut-mode music` default, or `fixed` + `--every N` beats) and **ordine**
+(`chronological` by recording time default, or `folder`). The report at
+`output/<slug>_raport.md` is the human-readable companion of the plan JSON
+(summary, per-cut table with reason/salience/beat, rhythm histogram, clip
+order, warnings, next commands).
 
 `studio` options: `--port 8765`, `--host 127.0.0.1`, `--no-open`,
 `--data studio_data`, `--mode local|cloud`. The browser UI drives the same
 pipeline through a REST API (`/api/health`, `/api/defaults`,
-`/api/projects`, `/api/uploads`, `/api/projects/{id}/replan|render|video|download|verify|premiere.xml`).
+`/api/projects`, `/api/uploads`, `/api/projects/{id}/plan|report.md|replan|render|video|download|verify|premiere.xml`).
 Project state lives in `studio_data/` (ignored by Git). `--mode cloud` disables
 local folder access; it is the switch the future framaflux.ro deployment uses.
 
@@ -179,8 +200,11 @@ Ask before changing them globally; per-run CLI flags are fine.
    recording time (e.g. clips lack capture timestamps).
 4. Show the user the plan summary (duration, BPM, segments, cuts on beat,
    spacing range, average interest, clip order, warnings) and the plan JSON
-   path, wait for approval. For changes: re-run `plan` with options or edit the
-   JSON segments, then `render` again. Never touch source clips.
+   path — `framaflux report "<plan>"` writes the Markdown report to
+   `output/<slug>_raport.md` (Studio: "Raport plan" button,
+   `GET /api/projects/{id}/report.md`) — then wait for approval. For changes:
+   re-run `plan` with options or edit the JSON segments, then `report` again
+   and `render`. Never touch source clips.
 5. Run `framaflux render "<plan>"` — or suggest the user open `framaflux studio`
    and upload/point to the same sources if they prefer clicking through.
    Report exit status, output path, elapsed time, size, and the verify summary.

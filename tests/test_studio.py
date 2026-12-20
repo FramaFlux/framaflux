@@ -370,6 +370,43 @@ def test_premiere_xml_requires_a_plan(tmp_path: Path) -> None:
         assert response.status_code == 409
 
 
+def test_report_markdown_endpoint_exports_plan(client: TestClient, tmp_path: Path) -> None:
+    folder, music = _make_sources(tmp_path)
+    created = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    assert created.status_code == 200, created.text
+    project = created.json()
+    project_id = project["id"]
+    assert project["report_url"] == f"/api/projects/{project_id}/report.md"
+
+    response = client.get(project["report_url"])
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert 'filename="studio-test_raport.md"' in response.headers["content-disposition"]
+    text = response.text
+    assert text.startswith("# FramaFlux — Raport de plan: Studio Test")
+    assert "## Pe scurt" in text
+    assert "## Pași următori" in text
+    assert "| 1 | clip1.mp4 |" in text
+    assert "## Avertismente" in text
+    assert "- ⚠ " in text
+
+
+def test_report_markdown_requires_a_plan(tmp_path: Path) -> None:
+    app = studio_server.create_app(data_dir=tmp_path / "data", mode="local")
+    with TestClient(app) as test_client:
+        store = app.state.store
+        project = store.create(
+            {"folder": str(tmp_path), "music": str(tmp_path / "song.mp3")},
+            studio_server.PlanSettings(),
+        )
+        assert "report_url" not in test_client.get(f"/api/projects/{project['id']}").json()
+        response = test_client.get(f"/api/projects/{project['id']}/report.md")
+        assert response.status_code == 409
+
+
 def test_upload_flow_and_extension_validation(client: TestClient, tmp_path: Path) -> None:
     bad = client.post(
         "/api/uploads",

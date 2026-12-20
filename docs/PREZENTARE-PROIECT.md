@@ -3,7 +3,7 @@
 **Document:** v0.3 — plan aprobat, în execuție  
 **Data:** 19 decembrie 2026  
 **Autor:** echipa de proiect (utilizator + OpenCode)  
-**Status:** E0 finalizat · E1 implementat, randat pe material real și verificat (9/9) · E2 finalizat (export FCP7 XML din CLI și Studio, import de bază confirmat în Premiere Pro 2019; piesa pe A1 + sunetul original al clipurilor pe A2, pe mute — de confirmat la reimport) · FramaFlux Studio local funcțional · repo public + GitHub Pages activ (20 dec 2026) · urmează E3 (chat)  
+**Status:** E0 finalizat · E1 implementat, randat pe material real și verificat (9/9) · E2 finalizat (export FCP7 XML din CLI și Studio, import confirmat în Premiere Pro 2019 inclusiv sunetul clipurilor pe A2, pe mute) · E3 finalizat (skill OpenCode + 5 comenzi din chat + raport de plan Markdown) · FramaFlux Studio local funcțional · repo public + GitHub Pages activ (20 dec 2026) · urmează E4 (subtitrări)  
 **Repo:** <https://github.com/FramaFlux/framaflux> (public) · **Site:** <https://framaflux.github.io/framaflux/> (GitHub Pages)
 
 > **Black is the stage. Gold is the light.**  
@@ -82,7 +82,7 @@ ca lumină.
 - Adăugarea coloanei sonore, fade-out și normalizare de volum.
 - Interfață web locală **FramaFlux Studio** (surse → plan → randare → verificare în browser).
 - Export opțional de timeline pentru Premiere Pro 2019.
-- Un skill de chat care rulează întregul flux.
+- Un skill OpenCode cu 5 comenzi din chat (`/montaj`, `/planifica`, `/randeaza`, `/premiere`, `/verifica`) și raportul planului în Markdown, arătat înainte de randare.
 
 ### 4.2. În scope — etape ulterioare
 - Subtitrări dinamice (transcriere Whisper + randare ASS/SRT).
@@ -119,10 +119,11 @@ ca lumină.
 2. **Scan** — extragem metadatele fiecărui clip (inclusiv ora filmării) și analizăm cadrele pentru interes.
 3. **Beats** — detectăm bătaile, accentele, schimbările muzicale și energia piesei.
 4. **Plan** — alegem automat tăieturile după muzică, cea mai interesantă porțiune din fiecare clip și ordinea cronologică după ora filmării.
-5. **Aprobare** — planul poate fi citit și modificat înainte de randare.
-6. **Render** — FFmpeg taie, concatenă, montează audio și normalizează.
-7. **Verify** — verificăm durata, rezoluția, audio și alinierea tăieturilor pe ritm.
-8. **Export** — opțional, timeline XML pentru Premiere.
+5. **Raport** — planul devine un raport Markdown lizibil (tabelul tăieturilor cu motiv/saliență/bătaie, histograma ritmului, ordinea clipurilor, avertismente, pașii următori).
+6. **Aprobare** — planul și raportul pot fi citite și modificate înainte de randare.
+7. **Render** — FFmpeg taie, concatenă, montează audio și normalizează.
+8. **Verify** — verificăm durata, rezoluția, audio și alinierea tăieturilor pe ritm.
+9. **Export** — opțional, timeline XML pentru Premiere.
 
 ---
 
@@ -136,12 +137,13 @@ ca lumină.
 | Scanare | Metadate clipuri | FFmpeg / ffprobe | Standard, rapid, fără dependențe grele |
 | Analiză ritm | BPM, bătaie, energie | librosa | Matura, precisă, rulează local |
 | Planificare | EDL JSON | Python | Determinism și editare ușoară |
+| Raport plan | Tabel tăieturi + ritm (Markdown) | Python | Citire și aprobare înainte de randare; aceeași sursă: planul JSON |
 | Randare | Tăiere, concatenare, audio | FFmpeg | Fiabil, rapid, control precis la cadru |
 | Subtitrări | Transcriere cu timestamps | faster-whisper | Local, română, word-level timing |
 | Efecte | Overlay-uri și animații | HyperFrames | HTML → MP4, potrivit pentru agenți |
 | Export NLE | Timeline Premiere/DaVinci | FCP7 XML (xmeml) | Compatibil cu Premiere 2019 |
 | Studio local | Interfață web + API REST | FastAPI + frontend static | Aceeași interfață merge local acum și pe `framaflux.ro` mai târziu |
-| Chat | Comenzi în limbaj natural | OpenCode skills | Flux controlat, alternativă la Studio |
+| Chat | Comenzi în limbaj natural (`/montaj`, `/planifica`, `/randeaza`, `/premiere`, `/verifica`) | OpenCode skill + comenzi | Flux controlat, alternativă la Studio |
 
 ### 6.2. Principii de design
 - **Local-first:** fără upload, fără chei API pentru MVP; în modul `local` clipurile nu pleacă de pe calculator.
@@ -160,6 +162,8 @@ ca lumină.
 | `GET` | `/api/projects` | Lista proiectelor recente |
 | `GET` | `/api/projects/{id}` | Starea proiectului (plan, progres, rezultat) |
 | `GET` | `/api/projects/{id}/plan` | Planul JSON |
+| `GET` | `/api/projects/{id}/report.md` | Raportul planului în Markdown (descărcare) |
+| `GET` | `/api/projects/{id}/premiere.xml` | Timeline FCP7 XML pentru Premiere Pro |
 | `POST` | `/api/projects/{id}/replan` | Regenerează planul cu alte setări |
 | `POST` | `/api/projects/{id}/render` | Pornește randarea + verificarea (job în fundal) |
 | `GET` | `/api/projects/{id}/video` | Stream MP4 pentru player |
@@ -204,8 +208,8 @@ ca lumină.
 | **E0. Setup** ✅ | Repo nou, schelet proiect, `README`, `.gitignore`, venv, `framaflux doctor` | `framaflux doctor` trece pe laptopul actual (6/6 obligatorii) | 0,5 sesiune |
 | **E1. MVP montaj pe ritm** ✅ | `scan`, `beats`, `plan`, `render`, `verify` | MP4 de 55–65 s, tăieturi pe bătaie, audio mixat — verificat pe clipuri sintetice și pe materialul real „Colindători SC 96”: 61,27 s, 39/39 tăieturi pe ritm, 9/9 verificări | 1–2 sesiuni |
 | **E1.5. Studio local** ✅ | Interfață web black & gold + API REST (`framaflux studio`) | Flux complet din browser: surse → plan → randare → verificare, pe localhost | 1 sesiune |
-| **E2. Export Premiere** ✅ | `export-premiere` + buton Studio „Export Premiere XML” + teste | Timeline-ul se importă în Premiere 2019 (confirmat): 40 segmente + 39 marcatoare, tăieturi/durate identice cu planul JSON; piesa pe A1 + sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) — layout audio livrat, de confirmat la reimport | 0,5–1 sesiune |
-| **E3. Chat** | Skill OpenCode + 5 comenzi | Demo end-to-end din chat | 0,5 sesiune |
+| **E2. Export Premiere** ✅ | `export-premiere` + buton Studio „Export Premiere XML” + teste | Timeline-ul se importă în Premiere 2019 (confirmat): 40 segmente + 39 marcatoare, tăieturi/durate identice cu planul JSON; piesa pe A1 + sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) | 0,5–1 sesiune |
+| **E3. Chat** ✅ | Skill OpenCode + 5 comenzi (`.opencode/commands/`) + raport de plan Markdown (`framaflux report`, buton Studio „Raport plan”) | Demo end-to-end din chat: plan → raport → aprobare → randare + verificare | 0,5 sesiune |
 | **E4. Subtitrări** | Whisper + SRT/ASS + burn-in | Text sincronizat, diacritice românești corecte | 1 sesiune |
 | **E5. Efecte** | 3 efecte parametrizabile cu HyperFrames | Flash, zoom, titlu — aplicabile pe bătaie | 1–2 sesiuni |
 | **E6. Cloud framaflux.ro** | Conturi, upload, coadă de randare pe server, același frontend + API în mod `cloud` | Site public multi-utilizator | După E2–E5 |
@@ -238,7 +242,7 @@ ca lumină.
 ### Test de acceptare
 - ✅ Un timeline real (40 clipuri + piesă) se importă în Premiere 2019 și afișează segmentele pe timeline.
 - ✅ Tăieturile și duratele coincid cu planul JSON (40 clipitems video, 39 marcatoare, 1838 cadre = 61,27 s).
-- 🔄 Sunetul original al tuturor clipurilor apare pe A2, pe mute, aliniat sub fiecare segment — livrat în XML, de confirmat la reimportul în Premiere 2019.
+- ✅ Sunetul original al tuturor clipurilor apare pe A2, pe mute, aliniat sub fiecare segment; poate fi activat individual (confirmat în Premiere 2019).
 - Dacă XML-ul nu se comportă identic, avem fallback pe EDL.
 
 ### Perspectivă
@@ -249,7 +253,7 @@ ca lumină.
 ## 10. Calitate și testare
 
 - **Teste unitare** pentru planificare: tăieturi pe bătaie, ritm variat ales după muzică (programare dinamică), selecția ferestrelor interesante, ordine cronologică după metadate, durată totală, refolosirea clipurilor din porțiuni diferite.
-- **59 de teste** automate (unitare + integrare pipeline + export Premiere + Studio API) trec în acest moment.
+- **65 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + Studio API) trec în acest moment.
 - **Test de integrare** cu clipuri sintetice (bare de culoare + metronom), fără media cu drepturi.
 - **Verificare automată** a output-ului cu ffprobe: durată, rezoluție, fps, audio, loudness.
 - **`--dry-run`** pentru a vedea planul fără randare.
@@ -292,6 +296,7 @@ framaflux/
 │  ├─ cuts.py
 │  ├─ highlights.py
 │  ├─ plan.py
+│  ├─ report.py          # raportul Markdown al planului
 │  ├─ render.py
 │  ├─ premiere.py
 │  ├─ verify.py
@@ -299,6 +304,7 @@ framaflux/
 │     ├─ server.py       # API REST + servirea interfeței
 │     └─ static/         # index.html, styles.css, app.js, favicon.svg
 ├─ .opencode/skills/framaflux/SKILL.md
+├─ .opencode/commands/   # montaj.md, planifica.md, randeaza.md, premiere.md, verifica.md
 ├─ assets/
 │  └─ banner.svg
 ├─ docs/
@@ -348,14 +354,15 @@ framaflux/
 ## 15. Următorii pași imediați
 
 1. ~~Creez repository-ul nou și scheletul proiectului.~~ ✅ `FramaFlux/framaflux` (privat), E0 finalizat.
-2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 59 de teste trec.
+2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 65 de teste trec.
 3. ~~Implementez pipeline-ul E1.~~ ✅ `scan`, `beats`, `plan`, `render`, `verify`.
 4. ~~Construiesc interfața web locală.~~ ✅ `framaflux studio` — flux complet din browser, testat end-to-end pe material sintetic.
 5. ~~De confirmat vizibilitatea GitHub.~~ ✅ 20 dec 2026: repo public, GitHub Pages activ la <https://framaflux.github.io/framaflux/>.
 6. ~~Primești folderul cu clipurile și piesa audio.~~ ✅ Folder real „Colindători SC 96” (40 clipuri + piesă).
 7. ~~Rulez `plan` pe materialul real, îți arăt planul și îl aprobi.~~ ✅ Plan generat: 61,3 s, 143,6 BPM, 40 segmente, 39/39 tăieturi pe ritm (2–8 bătăi), 40/40 clipuri analizate, ordine cronologică.
 8. ~~Rulez `render` + `verify` după aprobare; obținem primul MP4 de ~60 s din clipurile tale.~~ ✅ MP4 1920×1080 la 30 fps, 61,27 s, -13,9 LUFS, 39/39 tăieturi pe ritm; 9/9 verificări trecute; descărcabil din Studio.
-9. ~~E2 — export Premiere FCP7 XML: `export-premiere`, endpoint Studio, butoane în interfață, 12 teste noi.~~ ✅ Import de bază confirmat în Premiere 2019; timeline cu piesa pe A1 și sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) — de confirmat la reimport. Urmează E3 (chat), subtitrări/efecte și cloud-ul `framaflux.ro`.
+9. ~~E2 — export Premiere FCP7 XML: `export-premiere`, endpoint Studio, butoane în interfață, 12 teste noi.~~ ✅ Import confirmat în Premiere 2019: timeline cu piesa pe A1 și sunetul original al fiecărui clip pe A2 (pe mute, activabil individual).
+10. ~~E3 — comenzi din chat + raport de plan: skill OpenCode, 5 comenzi (`/montaj`, `/planifica`, `/randeaza`, `/premiere`, `/verifica`), `framaflux report`, endpoint Studio și buton „Raport plan”, 6 teste noi.~~ ✅ Raport real generat pentru „Colindători SC 96” (40 segmente, 39/39 tăieturi pe ritm). Urmează E4 (subtitrări), E5 (efecte) și cloud-ul `framaflux.ro`.
 
 ---
 

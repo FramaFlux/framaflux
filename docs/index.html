@@ -903,7 +903,7 @@
             </svg>
           </div>
           <h3>Control din chat</h3>
-          <p>„Fă montajul din folderul X cu piesa Y, cu tăieturi după muzică.” Skill-ul FramaFlux rulează pipeline-ul și îți arată planul înainte de randare.</p>
+          <p>„Fă montajul din folderul X cu piesa Y, cu tăieturi după muzică.” Skill-ul FramaFlux și 5 comenzi (<code>/montaj</code>, <code>/planifica</code>, <code>/randeaza</code>, <code>/premiere</code>, <code>/verifica</code>) rulează pipeline-ul și îți arată planul și raportul lui înainte de randare.</p>
         </article>
       </div>
     </section>
@@ -924,7 +924,7 @@
       <div class="flow-grid">
         <article class="step reveal"><h3>Scan</h3><p>ffprobe citește durata, rezoluția, fps-ul, ora filmării și rotația fiecărui clip; cadrele primesc un scor de interes.</p></article>
         <article class="step reveal"><h3>Beats</h3><p>librosa detectează BPM-ul, bătaile, accentele, schimbările muzicale și energia piesei.</p></article>
-        <article class="step reveal"><h3>Plan</h3><p>Alegem tăieturile după muzică, cea mai interesantă porțiune din fiecare clip și ordinea cronologică. JSON editabil.</p></article>
+        <article class="step reveal"><h3>Plan</h3><p>Alegem tăieturile după muzică, cea mai interesantă porțiune din fiecare clip și ordinea cronologică. JSON editabil + raport Markdown.</p></article>
         <article class="step reveal"><h3>Render</h3><p>FFmpeg taie, concatenă, montează audio și normalizează la -14 LUFS.</p></article>
         <article class="step reveal"><h3>Export</h3><p>MP4 final și, opțional, timeline XML pentru Premiere Pro 2019.</p></article>
       </div>
@@ -966,8 +966,8 @@
         </div>
         <div class="roadmap-item reveal">
           <span class="roadmap-id">E3</span>
-          <div><h3>Chat</h3><p>Comenzi naturale și raport de plan înainte de randare.</p></div>
-          <span class="pill">planificat</span>
+          <div><h3>Chat</h3><p>Skill OpenCode + 5 comenzi din limbaj natural și raport de plan Markdown înainte de randare.</p></div>
+          <span class="pill done">finalizat</span>
         </div>
         <div class="roadmap-item reveal">
           <span class="roadmap-id">E4</span>

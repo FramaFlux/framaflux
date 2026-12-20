@@ -35,6 +35,7 @@ from ..errors import FramaFluxError
 from ..plan import build_plan, slugify
 from ..premiere import build_fcp7_xml
 from ..render import render_plan
+from ..report import build_plan_report
 from ..scan import VIDEO_EXTENSIONS, scan_folder, write_json
 from ..verify import verify_video
 
@@ -339,6 +340,7 @@ def _public_project(project: dict[str, Any]) -> dict[str, Any]:
         view["verify_url"] = f"/api/projects/{project_id}/verify"
     if project.get("plan"):
         view["plan_url"] = f"/api/projects/{project_id}/plan"
+        view["report_url"] = f"/api/projects/{project_id}/report.md"
         view["premiere_url"] = f"/api/projects/{project_id}/premiere.xml"
     return view
 
@@ -648,6 +650,23 @@ def create_app(
         plan = project.get("plan") or {}
         name = slugify((plan.get("project") or {}).get("name")) + ".mp4"
         return FileResponse(output, media_type="video/mp4", filename=name)
+
+    @app.get("/api/projects/{project_id}/report.md")
+    def plan_report(project_id: str) -> Response:
+        project = store.read(project_id)
+        plan = project.get("plan")
+        if not plan:
+            raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        try:
+            text = build_plan_report(plan)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        name = slugify((plan.get("project") or {}).get("name")) + "_raport.md"
+        return Response(
+            content=text,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/api/projects/{project_id}/premiere.xml")
     def premiere_xml(project_id: str) -> Response:
