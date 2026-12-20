@@ -13,7 +13,7 @@ from framaflux.cli import main
 from framaflux.config import DEFAULT_CONFIG
 from framaflux.errors import FramaFluxError
 from framaflux.plan import build_plan
-from framaflux.premiere import build_fcp7_xml, export_premiere, path_url
+from framaflux.premiere import AudioInfo, build_fcp7_xml, export_premiere, path_url
 from framaflux.scan import write_json
 
 
@@ -125,22 +125,127 @@ def test_xml_audio_track_spans_sequence_with_soundtrack(tmp_path: Path) -> None:
     assert audio is not None
     assert audio.findtext("numOutputChannels") == "2"
     assert audio.findtext("format/samplecharacteristics/samplerate") == "48000"
-    items = audio.findall("track/clipitem")
-    assert len(items) == 1
-    item = items[0]
+    outputs = audio.findall("outputs/group")
+    assert [group.findtext("index") for group in outputs] == ["1", "2"]
+    assert [group.findtext("numchannels") for group in outputs] == ["1", "1"]
+    assert [group.findtext("channel/index") for group in outputs] == ["1", "2"]
+
+    tracks = audio.findall("track")
+    assert len(tracks) == 2
     total_frames = plan["timeline"]["total_frames"]
-    assert item.findtext("name") == "song.mp3"
-    assert int(item.findtext("start") or -1) == 0
-    assert int(item.findtext("end") or -1) == total_frames
-    assert int(item.findtext("in") or -1) == 0
-    assert int(item.findtext("out") or -1) == total_frames
-    assert item.findtext("sourcetrack/mediatype") == "audio"
-    file_el = item.find("file")
+    for channel, track in enumerate(tracks, start=1):
+        assert track.attrib["premiereTrackType"] == "Stereo"
+        assert track.attrib["totalExplodedTrackCount"] == "2"
+        assert track.attrib["currentExplodedTrackIndex"] == str(channel - 1)
+        assert track.findtext("enabled") == "TRUE"
+        assert track.findtext("locked") == "FALSE"
+        assert track.findtext("outputchannelindex") == str(channel)
+    left, right = (track.find("clipitem") for track in tracks)
+    assert left is not None and right is not None
+    assert left.attrib["id"] == "clipitem-a-1"
+    assert right.attrib["id"] == "clipitem-a-2"
+    for channel, item in ((1, left), (2, right)):
+        assert item.attrib["premiereChannelType"] == "stereo"
+        assert item.findtext("name") == "song.mp3"
+        assert item.findtext("enabled") == "TRUE"
+        assert int(item.findtext("start") or -1) == 0
+        assert int(item.findtext("end") or -1) == total_frames
+        assert int(item.findtext("in") or -1) == 0
+        assert int(item.findtext("out") or -1) == total_frames
+        assert item.findtext("sourcetrack/mediatype") == "audio"
+        assert item.findtext("sourcetrack/trackindex") == str(channel)
+        assert [link.findtext("linkclipref") for link in item.findall("link")] == [
+            "clipitem-a-1",
+            "clipitem-a-2",
+        ]
+    file_el = left.find("file")
     assert file_el is not None
+    assert right.find("file") is not None
+    assert right.find("file").findtext("pathurl") is None
     assert file_el.findtext("media/audio/channelcount") == "2"
+    assert file_el.findtext("media/audio/samplecharacteristics/samplerate") == "48000"
     url = file_el.findtext("pathurl") or ""
     decoded = Path(unquote(url[len("file://localhost/") :])).resolve()
     assert decoded == (tmp_path / "song.mp3").resolve()
+
+
+def test_xml_clip_audio_tracks_are_muted_and_aligned(tmp_path: Path) -> None:
+    plan = _make_plan(tmp_path)
+    probe = lambda _path: AudioInfo(channels=2, sample_rate=48000)
+    root = ET.fromstring(build_fcp7_xml(plan, audio_probe=probe))
+    audio = root.find("sequence/media/audio")
+    assert audio is not None
+    tracks = audio.findall("track")
+    assert len(tracks) == 4  # soundtrack L/R + clip audio L/R
+
+    video_items = root.findall("sequence/media/video/track/clipitem")
+    first_file = video_items[0].find("file")
+    assert first_file is not None
+    assert first_file.findtext("media/audio/samplecharacteristics/samplerate") == "48000"
+    assert first_file.findtext("media/audio/channelcount") == "2"
+
+    for channel, track in ((1, tracks[2]), (2, tracks[3])):
+        assert track.attrib["premiereTrackType"] == "Stereo"
+        assert track.attrib["currentExplodedTrackIndex"] == str(channel - 1)
+        assert track.findtext("enabled") == "TRUE"
+        assert track.findtext("outputchannelindex") == str(channel)
+        items = track.findall("clipitem")
+        assert len(items) == len(plan["segments"])
+        for index, (item, seg, video) in enumerate(
+            zip(items, plan["segments"], video_items, strict=True),
+            start=1,
+        ):
+            assert item.attrib["id"] == f"clipitem-ac-{index}-{channel}"
+            assert item.attrib["premiereChannelType"] == "stereo"
+            assert item.findtext("name") == seg["clip"]
+            # Muted clip, enabled track: the user can enable selected takes.
+            assert item.findtext("enabled") == "FALSE"
+            for tag in ("start", "end", "in", "out", "duration"):
+                assert item.findtext(tag) == video.findtext(tag)
+            assert item.findtext("sourcetrack/mediatype") == "audio"
+            assert item.findtext("sourcetrack/trackindex") == str(channel)
+            assert item.find("file").attrib["id"] == video.find("file").attrib["id"]
+            assert item.find("file").findtext("pathurl") is None
+            assert [link.findtext("linkclipref") for link in item.findall("link")] == [
+                f"clipitem-ac-{index}-1",
+                f"clipitem-ac-{index}-2",
+            ]
+
+
+def test_xml_mono_clip_audio_uses_single_left_track(tmp_path: Path) -> None:
+    plan = _make_plan(tmp_path)
+    probe = lambda _path: AudioInfo(channels=1, sample_rate=44100)
+    root = ET.fromstring(build_fcp7_xml(plan, audio_probe=probe))
+    audio = root.find("sequence/media/audio")
+    assert audio is not None
+    tracks = audio.findall("track")
+    assert len(tracks) == 4
+    left_items = tracks[2].findall("clipitem")
+    right_items = tracks[3].findall("clipitem")
+    assert len(left_items) == len(plan["segments"])
+    assert right_items == []
+    first_file = root.find("sequence/media/video/track/clipitem/file")
+    assert first_file is not None
+    assert first_file.findtext("media/audio/samplecharacteristics/samplerate") == "44100"
+    assert first_file.findtext("media/audio/channelcount") == "1"
+    for item in left_items:
+        assert item.attrib["premiereChannelType"] == "mono"
+        assert item.findtext("enabled") == "FALSE"
+        assert item.findtext("sourcetrack/trackindex") == "1"
+        assert item.findall("link") == []
+
+
+def test_xml_reused_clip_audio_shares_video_file_definition(tmp_path: Path) -> None:
+    plan = _make_plan(tmp_path, reuse=True)
+    probe = lambda _path: AudioInfo(channels=2, sample_rate=48000)
+    root = ET.fromstring(build_fcp7_xml(plan, audio_probe=probe))
+    video_items = root.findall("sequence/media/video/track/clipitem")
+    video_file_ids = {item.findtext("name"): item.find("file").attrib["id"] for item in video_items}
+    audio_items = root.findall("sequence/media/audio/track")[2].findall("clipitem")
+    assert len(audio_items) == len(plan["segments"]) > len(video_file_ids)
+    for item in audio_items:
+        assert item.find("file").attrib["id"] == video_file_ids[item.findtext("name")]
+        assert item.find("file").findtext("pathurl") is None
 
 
 def test_xml_adds_cut_markers_with_music_reasons(tmp_path: Path) -> None:

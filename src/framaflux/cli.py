@@ -311,7 +311,7 @@ def _cmd_export_premiere(args: argparse.Namespace) -> int:
         + brand.muted(
             f"{len(plan['segments'])} segmente · {timeline['duration']:.2f}s · "
             f"{project['width']}x{project['height']} · {project['fps']} fps · "
-            "video pe o pistă, piesa pe pista audio"
+            "video pe o pistă · piesa pe A1 · sunetul clipurilor pe A2, pe mute"
         )
     )
     brand.emit(

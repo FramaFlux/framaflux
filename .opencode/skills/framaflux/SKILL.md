@@ -62,11 +62,20 @@ framaflux export-premiere <plan.json> [-o output/name.xml]   # FCP7 XML for Prem
 ```
 
 The XML puts the plan segments on one video track (frame-exact `start`/`end`
-and `in`/`out`), the original soundtrack on a stereo audio track, and a
-sequence marker at every cut (name includes the music reason, comment includes
-time and salience). It uses `file://localhost/...` URLs to the untouched
-originals; no render is needed. Studio exposes the same export through the
-"Export Premiere XML" buttons (`GET /api/projects/{id}/premiere.xml`).
+and `in`/`out`) and a sequence marker at every cut (name includes the music
+reason, comment includes time and salience). Audio is stereo per track:
+- **A1** — original soundtrack trimmed to the montage length, audible.
+- **A2** — each segment's original clip sound, aligned under its video
+  segment, with every clipitem **disabled (muted)**; the track itself is
+  enabled, so the user can enable just the takes worth hearing (e.g. a wish).
+  ffprobe picks the source's channel shape: stereo clips are an exploded
+  Left/Right pair (`premiereTrackType="Stereo"`, `currentExplodedTrackIndex`
+  0/1, linked to each other only, not to the video); mono clips use the Left
+  track with `premiereChannelType="mono"`. Silent clips are skipped.
+
+It uses `file://localhost/...` URLs to the untouched originals; no render is
+needed. Studio exposes the same export through the "Export Premiere XML"
+buttons (`GET /api/projects/{id}/premiere.xml`).
 
 ## How the pipeline works
 
@@ -125,11 +134,15 @@ originals; no render is needed. Studio exposes the same export through the
 7. `export-premiere` — builds `output/<slug>_premiere.xml` (FCP7 xmeml,
    `<!DOCTYPE xmeml>`, version 4) directly from the plan: sequence at the
    project fps/size with NDF timecode, one video track with a clipitem per
-   segment and a shared `<file>` definition per reused clip, one stereo audio
-   track with the soundtrack clipped to the sequence length, and sequence
-   markers for cuts. Paths are URL-encoded (`file://localhost/C:/...`); the
-   original clips are referenced in place. Import it in Premiere Pro with
-   File → Import (Ctrl+I) or drag & drop into the Project panel.
+   segment and a shared `<file>` definition per reused clip (with its audio
+   stream declared), stereo soundtrack pair A1 clipped to the sequence length,
+   stereo clip-audio pair A2 with every segment's original sound muted
+   (`enabled=FALSE`, aligned frame-exact with the video; mono clips left-only),
+   and sequence markers for cuts. ffprobe runs in parallel per unique clip to
+   discover channel count/sample rate. Paths are URL-encoded
+   (`file://localhost/C:/...`); the original clips are referenced in place.
+   Import it in Premiere Pro with File → Import (Ctrl+I) or drag & drop into
+   the Project panel.
 
 ## Defaults
 
@@ -178,7 +191,11 @@ Ask before changing them globally; per-run CLI flags are fine.
    written and that importing it in Premiere Pro (File → Import, Ctrl+I)
    references the
    original clips in place. Note: the MP4 loudness/fade-out are render-only;
-   the Premiere timeline has the raw soundtrack trimmed to the montage length.
+   the Premiere timeline has the raw soundtrack trimmed to the montage length
+   on A1 and each clip's original sound on A2, muted per clip so the user can
+   enable selected takes (right-click the audio clip → Enable, or Clip →
+   Enable). Audio clips are not linked to the video clips, so enabling sound
+   never disables the picture.
 
 ## Cloud / GitHub notes
 

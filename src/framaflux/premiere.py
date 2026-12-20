@@ -9,10 +9,16 @@ stereo audio track.
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 import uuid
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 from .errors import FramaFluxError
@@ -21,6 +27,88 @@ from .plan import validate_plan
 AUDIO_SAMPLE_RATE = 48000
 AUDIO_DEPTH = 16
 MARKER_COLOR_DEFAULT = 4294741314
+
+
+class AudioInfo(NamedTuple):
+    """Shape of the first audio stream of a clip."""
+
+    channels: int
+    sample_rate: int
+
+
+AudioProbe = Callable[[Path], "AudioInfo | None"]
+
+
+def probe_clip_audio(path: str | Path) -> AudioInfo | None:
+    """Inspect a clip's first audio stream with ffprobe.
+
+    Returns ``None`` when the file is missing, silent or cannot be probed.
+    Phone clips are mono or stereo, which are the two shapes the FCP7 XML
+    audio declaration supports cleanly.
+    """
+    clip_path = Path(path)
+    if not clip_path.is_file():
+        return None
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        return None
+    cmd = [
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=channels,sample_rate",
+        "-of",
+        "json",
+        str(clip_path),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        streams = json.loads(proc.stdout or "{}").get("streams") or []
+    except json.JSONDecodeError:
+        return None
+    if not streams:
+        return None
+    stream = streams[0]
+    try:
+        channels = int(stream.get("channels") or 0)
+        sample_rate = int(stream.get("sample_rate") or 0)
+    except (TypeError, ValueError):
+        return None
+    if channels <= 0:
+        return None
+    channels = 1 if channels == 1 else 2
+    if sample_rate <= 0:
+        sample_rate = AUDIO_SAMPLE_RATE
+    return AudioInfo(channels=channels, sample_rate=sample_rate)
+
+
+@lru_cache(maxsize=512)
+def _probe_cached(path: str, mtime_ns: int, size: int) -> AudioInfo | None:
+    return probe_clip_audio(path)
+
+
+def _probe_audio(path: Path) -> AudioInfo | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return _probe_cached(str(path), stat.st_mtime_ns, stat.st_size)
 
 
 def _add(parent: ET.Element, tag: str, text: object | None = None, **attrs: str) -> ET.Element:
@@ -68,10 +156,13 @@ def _add_video_samplecharacteristics(
     return sample
 
 
-def _add_audio_samplecharacteristics(parent: ET.Element) -> ET.Element:
+def _add_audio_samplecharacteristics(
+    parent: ET.Element,
+    sample_rate: int = AUDIO_SAMPLE_RATE,
+) -> ET.Element:
     sample = _add(parent, "samplecharacteristics")
     _add(sample, "depth", AUDIO_DEPTH)
-    _add(sample, "samplerate", AUDIO_SAMPLE_RATE)
+    _add(sample, "samplerate", sample_rate)
     return sample
 
 
@@ -95,6 +186,7 @@ def _add_video_clipitem(
     height: int,
     fps: int,
     file_ids: dict[str, str],
+    audio_info: AudioInfo | None,
 ) -> None:
     clip_name = str(segment["clip"])
     start_frame = int(segment["start_frame"])
@@ -134,6 +226,10 @@ def _add_video_clipitem(
         file_media = _add(file_el, "media")
         file_video = _add(file_media, "video")
         _add_video_samplecharacteristics(file_video, width, height, fps)
+        if audio_info is not None:
+            file_audio = _add(file_media, "audio")
+            _add_audio_samplecharacteristics(file_audio, audio_info.sample_rate)
+            _add(file_audio, "channelcount", audio_info.channels)
     else:
         _add(item, "file", id=file_id)
 
@@ -142,42 +238,104 @@ def _add_video_clipitem(
     _add(source_track, "trackindex", 1)
 
 
-def _add_audio_track(
-    media: ET.Element,
+def _add_audio_track(audio: ET.Element, *, exploded_index: int) -> ET.Element:
+    """Add one channel of a Premiere stereo audio track pair.
+
+    Premiere stores a stereo track as two exploded tracks (left and right)
+    sharing ``premiereTrackType="Stereo"`` and ``totalExplodedTrackCount=2``.
+    """
+    track = _add(
+        audio,
+        "track",
+        currentExplodedTrackIndex=str(exploded_index),
+        totalExplodedTrackCount="2",
+        premiereTrackType="Stereo",
+    )
+    _add_track_flags(track)
+    _add(track, "outputchannelindex", exploded_index + 1)
+    return track
+
+
+def _add_audio_links(
+    item: ET.Element,
+    *,
+    left_id: str,
+    right_id: str,
+    left_track: int,
+    right_track: int,
+) -> None:
+    """Link the left and right clipitems of one stereo audio clip."""
+    for ref_id, track_index in ((left_id, left_track), (right_id, right_track)):
+        link = _add(item, "link")
+        _add(link, "linkclipref", ref_id)
+        _add(link, "mediatype", "audio")
+        _add(link, "trackindex", track_index)
+        _add(link, "clipindex", 1)
+        _add(link, "groupindex", 1)
+
+
+def _add_audio_clipitem(
+    track: ET.Element,
+    *,
+    item_id: str,
+    clip_name: str,
+    enabled: bool,
+    clip_frames: int,
+    fps: int,
+    start_frame: int,
+    end_frame: int,
+    in_frame: int,
+    out_frame: int,
+    file_id: str,
+    channel: int,
+    channel_type: str,
+) -> ET.Element:
+    item = _add(track, "clipitem", id=item_id, premiereChannelType=channel_type)
+    _add(item, "name", clip_name)
+    _add(item, "enabled", "TRUE" if enabled else "FALSE")
+    _add(item, "duration", clip_frames)
+    _add_rate(item, fps)
+    _add(item, "start", start_frame)
+    _add(item, "end", end_frame)
+    _add(item, "in", in_frame)
+    _add(item, "out", out_frame)
+    _add(item, "file", id=file_id)
+    source_track = _add(item, "sourcetrack")
+    _add(source_track, "mediatype", "audio")
+    _add(source_track, "trackindex", channel)
+    return item
+
+
+def _add_soundtrack_tracks(
+    audio: ET.Element,
     *,
     audio_file: Path,
     total_frames: int,
     audio_frames: int,
     fps: int,
 ) -> None:
-    audio = _add(media, "audio")
-    _add(audio, "numOutputChannels", 2)
+    left_track = _add_audio_track(audio, exploded_index=0)
+    right_track = _add_audio_track(audio, exploded_index=1)
+    left_id = "clipitem-a-1"
+    right_id = "clipitem-a-2"
 
-    audio_format = _add(audio, "format")
-    _add_audio_samplecharacteristics(audio_format)
-
-    outputs = _add(audio, "outputs")
-    group = _add(outputs, "group")
-    _add(group, "index", 1)
-    _add(group, "numchannels", 2)
-    _add(group, "downmix", 0)
-    for channel_index in (1, 2):
-        channel = _add(group, "channel")
-        _add(channel, "index", channel_index)
-
-    track = _add(audio, "track")
-    _add_track_flags(track)
-    item = _add(track, "clipitem", id="clipitem-a-1")
-    _add(item, "name", audio_file.name)
-    _add(item, "enabled", "TRUE")
-    _add(item, "duration", audio_frames)
-    _add_rate(item, fps)
-    _add(item, "start", 0)
-    _add(item, "end", total_frames)
-    _add(item, "in", 0)
-    _add(item, "out", total_frames)
-
-    file_el = _add(item, "file", id="file-a-1")
+    left_item = _add_audio_clipitem(
+        left_track,
+        item_id=left_id,
+        clip_name=audio_file.name,
+        enabled=True,
+        clip_frames=audio_frames,
+        fps=fps,
+        start_frame=0,
+        end_frame=total_frames,
+        in_frame=0,
+        out_frame=total_frames,
+        file_id="file-a-1",
+        channel=1,
+        channel_type="stereo",
+    )
+    file_el = left_item.find("file")
+    assert file_el is not None
     _add(file_el, "name", audio_file.name)
     _add(file_el, "pathurl", path_url(audio_file))
     _add_rate(file_el, fps)
@@ -188,9 +346,111 @@ def _add_audio_track(
     _add_audio_samplecharacteristics(file_audio)
     _add(file_audio, "channelcount", 2)
 
-    source_track = _add(item, "sourcetrack")
-    _add(source_track, "mediatype", "audio")
-    _add(source_track, "trackindex", 1)
+    right_item = _add_audio_clipitem(
+        right_track,
+        item_id=right_id,
+        clip_name=audio_file.name,
+        enabled=True,
+        clip_frames=audio_frames,
+        fps=fps,
+        start_frame=0,
+        end_frame=total_frames,
+        in_frame=0,
+        out_frame=total_frames,
+        file_id="file-a-1",
+        channel=2,
+        channel_type="stereo",
+    )
+    for item in (left_item, right_item):
+        _add_audio_links(
+            item,
+            left_id=left_id,
+            right_id=right_id,
+            left_track=1,
+            right_track=2,
+        )
+
+
+def _add_clip_audio_tracks(
+    audio: ET.Element,
+    *,
+    segments: list[dict[str, Any]],
+    audio_infos: dict[str, AudioInfo | None],
+    file_ids: dict[str, str],
+    fps: int,
+) -> None:
+    """Place every clip's original sound under its video segment, muted.
+
+    Audio clipitems are imported disabled (``enabled=FALSE``) while the audio
+    track stays enabled, so the editor can enable just the takes worth hearing.
+    Stereo sources get the usual exploded Left/Right pair; mono sources use
+    only the Left clipitem with ``premiereChannelType="mono"``.
+    """
+    if not any(audio_infos.get(str(segment["clip"])) is not None for segment in segments):
+        return
+
+    left_track = _add_audio_track(audio, exploded_index=0)
+    right_track = _add_audio_track(audio, exploded_index=1)
+    for index, segment in enumerate(segments, start=1):
+        clip_name = str(segment["clip"])
+        info = audio_infos.get(clip_name)
+        file_id = file_ids.get(clip_name)
+        if info is None or file_id is None:
+            continue
+        start_frame = int(segment["start_frame"])
+        frame_count = int(segment.get("frames") or (int(segment["end_frame"]) - start_frame))
+        end_frame = start_frame + frame_count
+        in_frame = _frames(float(segment["source_in"]), fps)
+        out_frame = in_frame + frame_count
+        clip_frames = max(
+            out_frame,
+            _frames(float(segment.get("clip_duration") or 0), fps),
+            1,
+        )
+        stereo = info.channels > 1
+        channel_type = "stereo" if stereo else "mono"
+        left_id = f"clipitem-ac-{index}-1"
+        right_id = f"clipitem-ac-{index}-2"
+        left_item = _add_audio_clipitem(
+            left_track,
+            item_id=left_id,
+            clip_name=clip_name,
+            enabled=False,
+            clip_frames=clip_frames,
+            fps=fps,
+            start_frame=start_frame,
+            end_frame=end_frame,
+            in_frame=in_frame,
+            out_frame=out_frame,
+            file_id=file_id,
+            channel=1,
+            channel_type=channel_type,
+        )
+        if not stereo:
+            continue
+        right_item = _add_audio_clipitem(
+            right_track,
+            item_id=right_id,
+            clip_name=clip_name,
+            enabled=False,
+            clip_frames=clip_frames,
+            fps=fps,
+            start_frame=start_frame,
+            end_frame=end_frame,
+            in_frame=in_frame,
+            out_frame=out_frame,
+            file_id=file_id,
+            channel=2,
+            channel_type=channel_type,
+        )
+        for item in (left_item, right_item):
+            _add_audio_links(
+                item,
+                left_id=left_id,
+                right_id=right_id,
+                left_track=3,
+                right_track=4,
+            )
 
 
 def _add_cut_markers(sequence: ET.Element, segments: list[dict[str, Any]]) -> None:
@@ -211,7 +471,11 @@ def _add_cut_markers(sequence: ET.Element, segments: list[dict[str, Any]]) -> No
         _add(marker, "pproColor", MARKER_COLOR_DEFAULT)
 
 
-def build_fcp7_xml(plan: dict[str, Any]) -> str:
+def build_fcp7_xml(
+    plan: dict[str, Any],
+    *,
+    audio_probe: AudioProbe | None = None,
+) -> str:
     """Translate a FramaFlux plan into an FCP7 XML (xmeml) document."""
     validate_plan(plan)
     project = plan["project"]
@@ -234,6 +498,19 @@ def build_fcp7_xml(plan: dict[str, Any]) -> str:
     total_frames = max(total_frames, int(segments[-1].get("end_frame") or 0), 1)
     audio_seconds = float(plan["audio"].get("duration") or 0)
     audio_frames = max(total_frames, _frames(audio_seconds, fps))
+
+    clip_names = list(dict.fromkeys(str(segment["clip"]) for segment in segments))
+    audio_infos: dict[str, AudioInfo | None] = {}
+    if audio_probe is not None:
+        audio_infos = {name: audio_probe(folder / name) for name in clip_names}
+    elif len(clip_names) > 1:
+        # ffprobe is a separate process per clip; probing a handful in parallel
+        # keeps the Studio export and CLI responsive for 40-clip plans.
+        with ThreadPoolExecutor(max_workers=min(8, len(clip_names))) as pool:
+            results = list(pool.map(_probe_audio, (folder / name for name in clip_names)))
+        audio_infos = dict(zip(clip_names, results, strict=True))
+    elif clip_names:
+        audio_infos[clip_names[0]] = _probe_audio(folder / clip_names[0])
 
     xmeml = ET.Element("xmeml", {"version": "4"})
     sequence = _add(xmeml, "sequence", id="sequence-1")
@@ -262,13 +539,34 @@ def build_fcp7_xml(plan: dict[str, Any]) -> str:
             height=height,
             fps=fps,
             file_ids=file_ids,
+            audio_info=audio_infos.get(str(segment["clip"])),
         )
 
-    _add_audio_track(
-        media,
+    audio = _add(media, "audio")
+    _add(audio, "numOutputChannels", 2)
+    audio_format = _add(audio, "format")
+    _add_audio_samplecharacteristics(audio_format)
+    outputs = _add(audio, "outputs")
+    for channel_index in (1, 2):
+        group = _add(outputs, "group")
+        _add(group, "index", channel_index)
+        _add(group, "numchannels", 1)
+        _add(group, "downmix", 0)
+        channel = _add(group, "channel")
+        _add(channel, "index", channel_index)
+
+    _add_soundtrack_tracks(
+        audio,
         audio_file=audio_file,
         total_frames=total_frames,
         audio_frames=audio_frames,
+        fps=fps,
+    )
+    _add_clip_audio_tracks(
+        audio,
+        segments=segments,
+        audio_infos=audio_infos,
+        file_ids=file_ids,
         fps=fps,
     )
 

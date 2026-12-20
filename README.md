@@ -51,13 +51,13 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E0** | Repo, schelet Python, `doctor`, identitate vizuală | ✅ Finalizat |
 | **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Finalizat · real „Colindători SC 96”: 61,27 s, 1920×1080, 30 fps, -13,9 LUFS, 39/39 tăieturi pe ritm, 9/9 verificări |
 | **E1.5** | **FramaFlux Studio** — interfață web locală + API REST | ✅ Funcțională în browser · `framaflux studio` |
-| **E2** | Export timeline Premiere (FCP7 XML) | 🟡 Implementat (CLI + Studio) · test de import în Premiere Pro 2019 în verificare |
+| **E2** | Export timeline Premiere (FCP7 XML) | ✅ Finalizat (import confirmat) · piesa pe A1 + sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) — de confirmat la reimport |
 | **E3** | Comenzi din chat + raport de plan | ⚪ Planificat |
 | **E4** | Subtitrări dinamice cu Whisper | ⚪ Planificat |
 | **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
 | **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
 
-**Verificat local:** 56 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 59 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția cadrelor interesante, ordinea
 cronologică după metadate, exportul FCP7 XML pentru Premiere și fluxul complet din Studio (plan → randare → verificare
@@ -91,7 +91,7 @@ Interfața este separată complet de motor printr-un API REST (`/api/health`,
 local, în browserul tău; aceeași interfață și același API pot fi găzduite
 ulterior pe `framaflux.ro` cu modul `cloud` (doar upload, fără acces la foldere
 de pe server) — fără rescriere. Decizia și pașii sunt în `docs/DECISIONS.md`
-(D016–D024).
+(D016–D025).
 
 | Plan pe bătaie | Randare + verificare |
 |---|---|
@@ -128,8 +128,10 @@ clipuri + muzică
 5. **Verify** — ffprobe + măsurare EBU R128: durată, rezoluție, fps, audio, volum, tăieturi pe bătaie.
 6. **Export** — opțional, timeline FCP7 XML (xmeml) pentru Premiere Pro 2019:
    o pistă video cu cele 40 de segmente pe grid-ul de cadre al planului,
-   pista audio cu piesa originală și marcatoare la fiecare tăietură cu motivul
-   ei. Nu are nevoie de randare; se poate face direct din plan.
+   piesa originală pe pista audio A1, sunetul original al fiecărui segment pe
+   pista audio A2 **pe mute** (poți activa doar clipurile dorite, ex. o urare)
+   și marcatoare la fiecare tăietură cu motivul ei. Nu are nevoie de randare;
+   se poate face direct din plan.
 
 ---
 

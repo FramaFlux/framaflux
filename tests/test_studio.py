@@ -350,7 +350,10 @@ def test_premiere_xml_endpoint_exports_plan(client: TestClient, tmp_path: Path) 
     assert root.tag == "xmeml"
     items = root.findall("sequence/media/video/track/clipitem")
     assert len(items) == len(project["plan"]["segments"])
-    assert len(root.findall("sequence/media/audio/track/clipitem")) == 1
+    audio_tracks = root.findall("sequence/media/audio/track")
+    assert len(audio_tracks) == 2  # stereo soundtrack (L/R); test clips are silent
+    assert len(audio_tracks[0].findall("clipitem")) == 1
+    assert len(audio_tracks[1].findall("clipitem")) == 1
     assert root.findtext("sequence/media/audio/track/clipitem/file/pathurl")
 
 

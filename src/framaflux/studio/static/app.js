@@ -746,7 +746,9 @@
       document.body.appendChild(link);
       link.click();
       link.remove();
-      toast("Timeline Premiere (XML) descărcat. Importă-l în Premiere Pro cu File → Import (Ctrl+I).");
+      toast(
+        "Timeline Premiere (XML) descărcat: piesa pe A1, sunetul clipurilor pe A2 (pe mute). Importă-l cu File → Import (Ctrl+I)."
+      );
     } catch (error) {
       toast(error.message, true);
     }
