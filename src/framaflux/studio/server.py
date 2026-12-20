@@ -622,22 +622,27 @@ def create_app(
         thread.start()
         return {"id": project_id, "status": STATUS_RENDERING}
 
-    @app.get("/api/projects/{project_id}/video")
-    def video(project_id: str) -> FileResponse:
-        project = store.read(project_id)
+    def _rendered_output(project: dict[str, Any]) -> Path:
+        if project.get("status") == STATUS_RENDERING:
+            raise HTTPException(
+                status_code=409,
+                detail="Randarea este în curs. Descarcă videoclipul după ce verificarea se încheie.",
+            )
         result = project.get("result") or {}
         output = Path(result.get("output") or "")
         if not output.is_file():
             raise HTTPException(status_code=404, detail="Videoul nu este disponibil.")
+        return output
+
+    @app.get("/api/projects/{project_id}/video")
+    def video(project_id: str) -> FileResponse:
+        output = _rendered_output(store.read(project_id))
         return FileResponse(output, media_type="video/mp4")
 
     @app.get("/api/projects/{project_id}/download")
     def download(project_id: str) -> FileResponse:
         project = store.read(project_id)
-        result = project.get("result") or {}
-        output = Path(result.get("output") or "")
-        if not output.is_file():
-            raise HTTPException(status_code=404, detail="Videoul nu este disponibil.")
+        output = _rendered_output(project)
         plan = project.get("plan") or {}
         name = slugify((plan.get("project") or {}).get("name")) + ".mp4"
         return FileResponse(output, media_type="video/mp4", filename=name)

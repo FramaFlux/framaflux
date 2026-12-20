@@ -765,6 +765,33 @@
       await connect();
     });
     $("#retryBtn").addEventListener("click", () => connect());
+    $("#downloadBtn").addEventListener("click", async (event) => {
+      if (!state.project?.id) return;
+      event.preventDefault();
+      try {
+        const project = await api(`/api/projects/${encodeURIComponent(state.project.id)}`);
+        state.project = project;
+        if (project.status === "rendering") {
+          toast("Randarea este în curs. Descărcarea se activează după verificare.", true);
+          showRenderProgress(project.progress || "Randarea continuă...", 45);
+          setStep(3);
+          startPolling();
+          return;
+        }
+        if (!project.download_url) {
+          toast("Videoclipul nu este încă disponibil.", true);
+          return;
+        }
+        const link = document.createElement("a");
+        link.href = `${project.download_url}?v=${Date.now()}`;
+        link.download = `${project.plan?.project?.slug || "framaflux"}.mp4`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
     $("#copyPlanPathBtn").addEventListener("click", async () => {
       if (!state.project) return;
       const plan = state.project.plan || {};

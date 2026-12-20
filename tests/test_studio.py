@@ -312,6 +312,24 @@ def test_unknown_and_malformed_project_ids_return_404(client: TestClient) -> Non
     assert client.post("/api/projects/does-not-exist/render").status_code == 404
 
 
+def test_download_is_blocked_while_rendering(tmp_path: Path) -> None:
+    app = studio_server.create_app(data_dir=tmp_path / "data", mode="local")
+    with TestClient(app) as test_client:
+        store = app.state.store
+        project = store.create(
+            {"folder": str(tmp_path), "music": str(tmp_path / "song.mp3")},
+            studio_server.PlanSettings(),
+        )
+        project["status"] = studio_server.STATUS_RENDERING
+        project["result"] = None
+        store.write(project)
+
+        for path in ("video", "download"):
+            response = test_client.get(f"/api/projects/{project['id']}/{path}")
+            assert response.status_code == 409
+            assert "în curs" in response.json()["detail"]
+
+
 def test_upload_flow_and_extension_validation(client: TestClient, tmp_path: Path) -> None:
     bad = client.post(
         "/api/uploads",
