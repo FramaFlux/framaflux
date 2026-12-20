@@ -838,6 +838,12 @@ h1 {
   color: var(--muted-2);
 }
 
+.table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* ── Replan card ────────────────────────────────────────────── */
 
 .replan-card {

@@ -24,7 +24,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -33,6 +33,7 @@ from ..beats import analyze_beats
 from ..config import DEFAULT_CONFIG, load_config
 from ..errors import FramaFluxError
 from ..plan import build_plan, slugify
+from ..premiere import build_fcp7_xml
 from ..render import render_plan
 from ..scan import VIDEO_EXTENSIONS, scan_folder, write_json
 from ..verify import verify_video
@@ -338,6 +339,7 @@ def _public_project(project: dict[str, Any]) -> dict[str, Any]:
         view["verify_url"] = f"/api/projects/{project_id}/verify"
     if project.get("plan"):
         view["plan_url"] = f"/api/projects/{project_id}/plan"
+        view["premiere_url"] = f"/api/projects/{project_id}/premiere.xml"
     return view
 
 
@@ -646,6 +648,23 @@ def create_app(
         plan = project.get("plan") or {}
         name = slugify((plan.get("project") or {}).get("name")) + ".mp4"
         return FileResponse(output, media_type="video/mp4", filename=name)
+
+    @app.get("/api/projects/{project_id}/premiere.xml")
+    def premiere_xml(project_id: str) -> Response:
+        project = store.read(project_id)
+        plan = project.get("plan")
+        if not plan:
+            raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        try:
+            xml_text = build_fcp7_xml(plan)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        name = slugify((plan.get("project") or {}).get("name")) + ".xml"
+        return Response(
+            content=xml_text,
+            media_type="application/xml; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/api/projects/{project_id}/verify")
     def verification(project_id: str) -> dict[str, Any]:

@@ -51,16 +51,16 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E0** | Repo, schelet Python, `doctor`, identitate vizuală | ✅ Finalizat |
 | **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Finalizat · real „Colindători SC 96”: 61,27 s, 1920×1080, 30 fps, -13,9 LUFS, 39/39 tăieturi pe ritm, 9/9 verificări |
 | **E1.5** | **FramaFlux Studio** — interfață web locală + API REST | ✅ Funcțională în browser · `framaflux studio` |
-| **E2** | Export timeline Premiere (FCP7 XML) | ⚪ Următorul |
+| **E2** | Export timeline Premiere (FCP7 XML) | 🟡 Implementat (CLI + Studio) · test de import în Premiere Pro 2019 în verificare |
 | **E3** | Comenzi din chat + raport de plan | ⚪ Planificat |
 | **E4** | Subtitrări dinamice cu Whisper | ⚪ Planificat |
 | **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
 | **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
 
-**Verificat local:** 47 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 56 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția cadrelor interesante, ordinea
-cronologică după metadate și fluxul complet din Studio (plan → randare → verificare
+cronologică după metadate, exportul FCP7 XML pentru Premiere și fluxul complet din Studio (plan → randare → verificare
 din browser).
 **Demo real:** proiectul „Colindători SC 96” randat și verificat automat din Studio —
 9/9 verificări trecute, MP4 de 61,27 s descărcabil din interfață.
@@ -76,8 +76,8 @@ framaflux studio
 ```
 
 Se deschide în browser la `http://127.0.0.1:8765/` o interfață black & gold, în
-trei pași: **Surse** (folder local sau încărcare) → **Plan** (tabelul tăieturilor alese după muzică, cu posibilitatea de a regenera planul) → **Randare** (progres, player
-video, descărcare MP4 și verificările automate). Totul rulează pe calculatorul
+trei pași: **Surse** (folder local sau încărcare) → **Plan** (tabelul tăieturilor alese după muzică, cu posibilitatea de a regenera planul și de a exporta timeline-ul Premiere XML) → **Randare** (progres, player
+video, descărcare MP4, export Premiere XML și verificările automate). Totul rulează pe calculatorul
 tău; clipurile nu pleacă nicăieri în modul local. În pasul **Surse**, lipește
 folderul cu clipuri; câmpul **Piesa audio** poate rămâne gol (se folosește
 singura piesă audio din folder) sau poți scrie doar numele fișierului.
@@ -91,7 +91,7 @@ Interfața este separată complet de motor printr-un API REST (`/api/health`,
 local, în browserul tău; aceeași interfață și același API pot fi găzduite
 ulterior pe `framaflux.ro` cu modul `cloud` (doar upload, fără acces la foldere
 de pe server) — fără rescriere. Decizia și pașii sunt în `docs/DECISIONS.md`
-(D016–D022).
+(D016–D024).
 
 | Plan pe bătaie | Randare + verificare |
 |---|---|
@@ -113,7 +113,7 @@ clipuri + muzică
                                               render (FFmpeg) ──▶ MP4 + verify
                                                             │
                                                             ▼
-                                              export XML (Premiere, E2)
+                                              export XML (Premiere, FCP7/xmeml)
 ```
 
 1. **Scan** — metadata fiecărui clip (durată, rezoluție, fps, rotație, audio,
@@ -126,7 +126,10 @@ clipuri + muzică
    filmării. Plan JSON editabil, cu tăieturi pe grid-ul de cadre.
 4. **Render** — tăiere, scalare/crop 16:9, concatenare, loudnorm în două trepte, fade-out, -14 LUFS.
 5. **Verify** — ffprobe + măsurare EBU R128: durată, rezoluție, fps, audio, volum, tăieturi pe bătaie.
-6. **Export** — opțional, timeline XML pentru Premiere 2019 (etapa E2).
+6. **Export** — opțional, timeline FCP7 XML (xmeml) pentru Premiere Pro 2019:
+   o pistă video cu cele 40 de segmente pe grid-ul de cadre al planului,
+   pista audio cu piesa originală și marcatoare la fiecare tăietură cu motivul
+   ei. Nu are nevoie de randare; se poate face direct din plan.
 
 ---
 
@@ -182,6 +185,9 @@ framaflux render output/montaj_plan.json
 
 # 5. Re-verifică oricând un MP4
 framaflux verify output/montaj_60s.mp4 --plan output/montaj_plan.json
+
+# 6. Exportă timeline-ul pentru Adobe Premiere Pro 2019 (FCP7 XML)
+framaflux export-premiere output/montaj_plan.json
 ```
 
 Opțiuni utile la `plan`:
@@ -232,6 +238,7 @@ framaflux/
 ├─ src/framaflux/          # CLI, doctor, brand, pipeline (scan/beats/plan/render/verify)
 │  ├─ cuts.py              # selecția tăieturilor după muzică (programare dinamică)
 │  ├─ highlights.py        # analiza cadrelor interesante din fiecare clip
+│  ├─ premiere.py          # export timeline FCP7 XML (xmeml) pentru Premiere Pro
 │  └─ studio/              # FramaFlux Studio: FastAPI + static/ (HTML, CSS, JS)
 ├─ .opencode/skills/       # skill-uri locale proiectului
 ├─ assets/                 # banner și identitate vizuală

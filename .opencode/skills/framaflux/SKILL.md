@@ -44,7 +44,7 @@ framaflux verify output/<slug>_60s.mp4 --plan output/<slug>_plan.json
 `studio` options: `--port 8765`, `--host 127.0.0.1`, `--no-open`,
 `--data studio_data`, `--mode local|cloud`. The browser UI drives the same
 pipeline through a REST API (`/api/health`, `/api/defaults`,
-`/api/projects`, `/api/uploads`, `/api/projects/{id}/replan|render|video|download|verify`).
+`/api/projects`, `/api/uploads`, `/api/projects/{id}/replan|render|video|download|verify|premiere.xml`).
 Project state lives in `studio_data/` (ignored by Git). `--mode cloud` disables
 local folder access; it is the switch the future framaflux.ro deployment uses.
 
@@ -55,11 +55,18 @@ local folder access; it is the switch the future framaflux.ro deployment uses.
 `--name "..."`, `--out output/plan.json`, `--config file.json`.
 `render` options: `-o output/custom.mp4`, `--no-verify`.
 
-Planned (next stage, E2):
+Premiere export (E2):
 
 ```bash
-framaflux export-premiere <plan.json>              # FCP7 XML for Premiere 2019
+framaflux export-premiere <plan.json> [-o output/name.xml]   # FCP7 XML for Premiere 2019+
 ```
+
+The XML puts the plan segments on one video track (frame-exact `start`/`end`
+and `in`/`out`), the original soundtrack on a stereo audio track, and a
+sequence marker at every cut (name includes the music reason, comment includes
+time and salience). It uses `file://localhost/...` URLs to the untouched
+originals; no render is needed. Studio exposes the same export through the
+"Export Premiere XML" buttons (`GET /api/projects/{id}/premiere.xml`).
 
 ## How the pipeline works
 
@@ -115,6 +122,14 @@ framaflux export-premiere <plan.json>              # FCP7 XML for Premiere 2019
    -14 ±1.5 LUFS. `render` writes `<output>.verify.json` and exits non-zero if a
    check fails. Studio runs the same verification and stores `verify.json`
    next to each project's `output.mp4`.
+7. `export-premiere` — builds `output/<slug>_premiere.xml` (FCP7 xmeml,
+   `<!DOCTYPE xmeml>`, version 4) directly from the plan: sequence at the
+   project fps/size with NDF timecode, one video track with a clipitem per
+   segment and a shared `<file>` definition per reused clip, one stereo audio
+   track with the soundtrack clipped to the sequence length, and sequence
+   markers for cuts. Paths are URL-encoded (`file://localhost/C:/...`); the
+   original clips are referenced in place. Import it in Premiere Pro with
+   File → Import (Ctrl+I) or drag & drop into the Project panel.
 
 ## Defaults
 
@@ -130,7 +145,7 @@ framaflux export-premiere <plan.json>              # FCP7 XML for Premiere 2019
 | Audio fade-out | 1.5 s |
 | Video | libx264, CRF 18, preset medium, yuv420p |
 | Audio output | AAC 192k, 48 kHz, stereo |
-| Premiere export | FCP7 XML (xmeml), Premiere 2019 compatible (E2) |
+| Premiere export | FCP7 XML (xmeml), Premiere 2019+ (E2) |
 
 The defaults live in `src/framaflux/config.py` and mirror `config.example.json`.
 Ask before changing them globally; per-run CLI flags are fine.
@@ -158,7 +173,12 @@ Ask before changing them globally; per-run CLI flags are fine.
    Report exit status, output path, elapsed time, size, and the verify summary.
    If verification fails, read the report and report the exact failing check;
    do not claim success.
-6. Offer `export-premiere` (when E2 is available) as a separate optional step.
+6. Offer `framaflux export-premiere "<plan>"` (and Studio's "Export Premiere
+   XML" button) as a separate optional step. Tell the user where the XML was
+   written and that importing it in Premiere Pro (File → Import, Ctrl+I)
+   references the
+   original clips in place. Note: the MP4 loudness/fade-out are render-only;
+   the Premiere timeline has the raw soundtrack trimmed to the montage length.
 
 ## Cloud / GitHub notes
 

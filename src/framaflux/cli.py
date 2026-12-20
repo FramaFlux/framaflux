@@ -15,6 +15,7 @@ from .config import load_config
 from .doctor import run_doctor
 from .errors import FramaFluxError
 from .plan import build_plan, print_plan, validate_plan
+from .premiere import export_premiere
 from .render import render_plan
 from .scan import print_scan, scan_folder, write_json
 from .verify import print_verification, save_report, verify_video
@@ -118,6 +119,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("video", help="Fișierul MP4 de verificat.")
     p_verify.add_argument("--plan", help="Planul JSON pentru comparație (durată, tăieturi).")
     p_verify.add_argument("-o", "--out", help="Salvează raportul JSON.")
+
+    p_premiere = _sub(
+        commands,
+        "export-premiere",
+        "Exportă planul ca timeline FCP7 XML pentru Adobe Premiere Pro.",
+    )
+    p_premiere.add_argument("plan", help="Fișierul plan JSON generat de `framaflux plan`.")
+    p_premiere.add_argument(
+        "-o",
+        "--out",
+        help="Fișierul XML de ieșire (implicit output/<nume>_premiere.xml).",
+    )
 
     p_studio = _sub(commands, "studio", "Pornește interfața web locală FramaFlux Studio.")
     p_studio.add_argument("--host", default="127.0.0.1", help="Adresa de ascultare (implicit 127.0.0.1).")
@@ -278,6 +291,40 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_export_premiere(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan = _read_json(args.plan, "Planul")
+    try:
+        out_path = export_premiere(plan, args.out)
+    except OSError as exc:
+        raise FramaFluxError(f"Nu pot scrie timeline-ul Premiere: {exc}") from exc
+    project = plan["project"]
+    timeline = plan["timeline"]
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream(f"Timeline Premiere generat: {out_path}")
+    )
+    brand.emit(
+        "  "
+        + brand.muted(
+            f"{len(plan['segments'])} segmente · {timeline['duration']:.2f}s · "
+            f"{project['width']}x{project['height']} · {project['fps']} fps · "
+            "video pe o pistă, piesa pe pista audio"
+        )
+    )
+    brand.emit(
+        "  "
+        + brand.muted(
+            "În Adobe Premiere Pro: File → Import (Ctrl+I) și alege fișierul XML. "
+            "Originalele rămân pe loc, neatinse."
+        )
+    )
+    brand.emit()
+    return 0
+
+
 def _cmd_studio(args: argparse.Namespace) -> int:
     from .studio.server import run_studio
 
@@ -323,6 +370,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "verify":
             return _cmd_verify(args)
+
+        if args.command == "export-premiere":
+            return _cmd_export_premiere(args)
 
         if args.command == "studio":
             return _cmd_studio(args)

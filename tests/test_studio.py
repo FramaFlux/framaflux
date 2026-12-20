@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -328,6 +329,42 @@ def test_download_is_blocked_while_rendering(tmp_path: Path) -> None:
             response = test_client.get(f"/api/projects/{project['id']}/{path}")
             assert response.status_code == 409
             assert "în curs" in response.json()["detail"]
+
+
+def test_premiere_xml_endpoint_exports_plan(client: TestClient, tmp_path: Path) -> None:
+    folder, music = _make_sources(tmp_path)
+    created = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    assert created.status_code == 200, created.text
+    project = created.json()
+    project_id = project["id"]
+    assert project["premiere_url"] == f"/api/projects/{project_id}/premiere.xml"
+
+    response = client.get(project["premiere_url"])
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/xml")
+    assert 'filename="studio-test.xml"' in response.headers["content-disposition"]
+    root = ET.fromstring(response.content)
+    assert root.tag == "xmeml"
+    items = root.findall("sequence/media/video/track/clipitem")
+    assert len(items) == len(project["plan"]["segments"])
+    assert len(root.findall("sequence/media/audio/track/clipitem")) == 1
+    assert root.findtext("sequence/media/audio/track/clipitem/file/pathurl")
+
+
+def test_premiere_xml_requires_a_plan(tmp_path: Path) -> None:
+    app = studio_server.create_app(data_dir=tmp_path / "data", mode="local")
+    with TestClient(app) as test_client:
+        store = app.state.store
+        project = store.create(
+            {"folder": str(tmp_path), "music": str(tmp_path / "song.mp3")},
+            studio_server.PlanSettings(),
+        )
+        assert "premiere_url" not in test_client.get(f"/api/projects/{project['id']}").json()
+        response = test_client.get(f"/api/projects/{project['id']}/premiere.xml")
+        assert response.status_code == 409
 
 
 def test_upload_flow_and_extension_validation(client: TestClient, tmp_path: Path) -> None:

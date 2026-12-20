@@ -293,7 +293,10 @@
           </div>
           <div class="table-foot">
             <span id="planSummary"></span>
-            <button class="mini-button mini-text" id="copyPlanPathBtn" type="button">Copiază planul JSON</button>
+            <div class="table-actions">
+              <button class="mini-button mini-text" id="planPremiereBtn" type="button" title="Descarcă timeline-ul FCP7 XML pentru Adobe Premiere Pro">Export Premiere XML</button>
+              <button class="mini-button mini-text" id="copyPlanPathBtn" type="button">Copiază planul JSON</button>
+            </div>
           </div>
         </div>
 
@@ -371,7 +374,7 @@
             <div class="result-side">
               <div class="result-stats" id="resultStats"></div>
               <a class="btn btn-gold btn-wide" id="downloadBtn" href="#" download>Descarcă MP4 <span aria-hidden="true">↓</span></a>
-              <button class="btn btn-ghost btn-wide" id="premiereBtn" type="button" disabled title="Export XML Premiere — etapa E2">Export Premiere <span class="soon">E2</span></button>
+              <button class="btn btn-ghost btn-wide" id="premiereBtn" type="button" title="Descarcă timeline-ul FCP7 XML pentru Adobe Premiere Pro">Export Premiere XML <span aria-hidden="true">↓</span></button>
               <button class="btn btn-ghost btn-wide" id="newProjectBtn" type="button">Proiect nou</button>
               <p class="output-path" id="outputPath"></p>
             </div>

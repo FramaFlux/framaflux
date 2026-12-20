@@ -731,6 +731,27 @@
     }
   };
 
+  const downloadPremiere = async () => {
+    if (!state.project?.id) return;
+    try {
+      const project = await api(`/api/projects/${encodeURIComponent(state.project.id)}`);
+      state.project = project;
+      if (!project.premiere_url || !project.plan) {
+        toast("Planul nu este încă generat.", true);
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = `${project.premiere_url}?v=${Date.now()}`;
+      link.download = `${project.plan?.project?.slug || "framaflux"}.xml`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast("Timeline Premiere (XML) descărcat. Importă-l în Premiere Pro cu File → Import (Ctrl+I).");
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+
   const resetToSource = () => {
     stopPolling();
     state.project = null;
@@ -765,6 +786,8 @@
       await connect();
     });
     $("#retryBtn").addEventListener("click", () => connect());
+    $("#premiereBtn").addEventListener("click", downloadPremiere);
+    $("#planPremiereBtn").addEventListener("click", downloadPremiere);
     $("#downloadBtn").addEventListener("click", async (event) => {
       if (!state.project?.id) return;
       event.preventDefault();
