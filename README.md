@@ -49,7 +49,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | Etapă | Ce livrăm | Status |
 |---|---|---|
 | **E0** | Repo, schelet Python, `doctor`, identitate vizuală | ✅ Finalizat |
-| **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Cod gata · plan real „Colindători SC 96” generat (40 clipuri, 39/39 tăieturi pe ritm) · randarea demo-ului în așteptare |
+| **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Finalizat · real „Colindători SC 96”: 61,27 s, 1920×1080, 30 fps, -13,9 LUFS, 39/39 tăieturi pe ritm, 9/9 verificări |
 | **E1.5** | **FramaFlux Studio** — interfață web locală + API REST | ✅ Funcțională în browser · `framaflux studio` |
 | **E2** | Export timeline Premiere (FCP7 XML) | ⚪ Următorul |
 | **E3** | Comenzi din chat + raport de plan | ⚪ Planificat |
@@ -57,12 +57,13 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
 | **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
 
-**Verificat local:** 46 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 47 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția cadrelor interesante, ordinea
 cronologică după metadate și fluxul complet din Studio (plan → randare → verificare
 din browser).
-**În așteptare:** aprobarea planului real pentru randarea demo-ului de ~60 s.
+**Demo real:** proiectul „Colindători SC 96” randat și verificat automat din Studio —
+9/9 verificări trecute, MP4 de 61,27 s descărcabil din interfață.
 
 **Site public:** <https://framaflux.github.io/framaflux/> · **Repo:** public din 20 dec 2026.
 
