@@ -9,7 +9,7 @@ următoarei etape, nu în mijlocul unei randări.
 - [ ] Excluderi manuale (`exclude.txt`) pentru clipuri nepotrivite.
 - [ ] Mod „vertical 9:16” cu reframing inteligent.
 - [ ] Titluri/hook-uri animate la începutul montajului.
-- [ ] Subtitrări karaoke cu evidențierea cuvântului rostit.
+- [x] Subtitrări karaoke cu evidențierea cuvântului rostit. ✅ E4
 - [ ] Detectarea secțiunilor piesei (intro, drop, final) pentru montaj pe faze.
 - [ ] Export pentru DaVinci Resolve și Final Cut Pro.
 - [ ] Integrare MCP cu Premiere 2025+.

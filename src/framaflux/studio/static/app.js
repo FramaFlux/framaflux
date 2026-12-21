@@ -17,12 +17,28 @@
     health: null,
     defaults: null,
     mode: "local",
+    workflow: "edit",
+    editStep: 1,
     project: null,
     clips: [],
     music: null,
     uploadId: null,
     pollTimer: null,
+    fonts: null,
+    fontsPromise: null,
+    subPollTimer: null,
+    subBusy: false,
     busy: false,
+    /* Final-video (no timeline) workflow */
+    final: null,
+    finalStep: 1,
+    finalSource: "local",
+    finalFile: null,
+    finalUploadId: null,
+    finalPollTimer: null,
+    finalBusy: false,
+    finalStyleApplied: false,
+    finalPrev: { transcript: null, subtitles: null, render: null },
   };
 
   /* ── Utilities ─────────────────────────────────────────────── */
@@ -175,29 +191,40 @@
     }
   };
 
+  const RECENT_STATE = {
+    ready: "gata",
+    transcribing: "transcrie",
+    subtitling: "generează subtitrări",
+    rendering: "se randează",
+    done: "finalizat",
+    error: "eroare",
+  };
+
   const loadProjects = async () => {
     const container = $("#recentProjects");
     try {
-      const payload = await api("/api/projects");
-      const projects = payload?.projects || [];
+      const [editPayload, finalPayload] = await Promise.all([
+        api("/api/projects").catch(() => ({ projects: [] })),
+        api("/api/final/projects").catch(() => ({ projects: [] })),
+      ]);
+      const projects = [
+        ...(editPayload?.projects || []).map((p) => ({ ...p, kind: "edit" })),
+        ...(finalPayload?.projects || []).map((p) => ({ ...p, kind: "final" })),
+      ].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
       if (!projects.length) {
         container.innerHTML = '<p class="rail-empty">Niciun proiect încă.</p>';
         return;
       }
       container.innerHTML = projects
         .map((project) => {
-          const stateLabel = {
-            ready: "plan gata",
-            rendering: "se randează",
-            done: "finalizat",
-            error: "eroare",
-          }[project.status] || project.status || "";
+          const isFinal = project.kind === "final";
+          const stateLabel = RECENT_STATE[project.status] || project.status || "";
           const meta = [fmtDate(project.created_at), project.duration ? fmtDur(project.duration) : ""]
             .filter(Boolean)
             .join(" · ");
           return `
-            <button class="recent-item" type="button" data-project="${escapeHtml(project.id)}">
-              <strong>${escapeHtml(project.name || "Proiect")}</strong>
+            <button class="recent-item" type="button" data-project="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}">
+              <strong>${escapeHtml(project.name || "Proiect")}${isFinal ? '<span class="recent-kind">video final</span>' : ""}</strong>
               <small>${escapeHtml(meta)} <span class="recent-state">· ${escapeHtml(stateLabel)}</span></small>
             </button>`;
         })
@@ -209,13 +236,60 @@
 
   /* ── Steps ─────────────────────────────────────────────────── */
 
+  const finalStepReady = (n) => n === 1 || Boolean(state.final?.id);
+
+  const updateFinalSteps = () => {
+    const project = state.final;
+    const hasProject = Boolean(project?.id);
+    const hasText = Boolean(String(project?.text || "").trim()) || project?.subtitles?.status === "done";
+    const hasVideo = project?.render?.status === "done" && Boolean(project?.render?.result?.output);
+    $$("#finalSteps .final-step").forEach((link) => {
+      const n = Number(link.dataset.finalStep);
+      const ready = finalStepReady(n);
+      const done = n === 1 ? hasProject : n === 2 ? hasText : hasVideo;
+      link.classList.toggle("is-active", n === state.finalStep);
+      link.classList.toggle("is-disabled", !ready);
+      link.classList.toggle("is-done", done && n !== state.finalStep);
+    });
+  };
+
+  const setFinalStep = (step, scroll = true) => {
+    const allowed = finalStepReady(step) ? Math.min(3, Math.max(1, step)) : 1;
+    state.finalStep = allowed;
+    updateFinalSteps();
+    if (scroll) {
+      const card = $(`#finalCard${allowed}`);
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  const setWorkflow = (workflow) => {
+    state.workflow = workflow === "final" ? "final" : "edit";
+    const isFinal = state.workflow === "final";
+    $("#modeEdit").classList.toggle("is-active", !isFinal);
+    $("#modeFinal").classList.toggle("is-active", isFinal);
+    $("#modeEdit").setAttribute("aria-selected", String(!isFinal));
+    $("#modeFinal").setAttribute("aria-selected", String(isFinal));
+    $("#editSteps").classList.toggle("hidden", isFinal);
+    $("#finalSteps").classList.toggle("hidden", !isFinal);
+    if (isFinal) {
+      ["#panelSource", "#panelPlan", "#panelRender"].forEach((sel) => $(sel).classList.add("hidden"));
+      $("#panelFinal").classList.remove("hidden");
+      setFinalStep(state.finalStep || 1, false);
+    } else {
+      $("#panelFinal").classList.add("hidden");
+      setStep(state.editStep || 1);
+    }
+  };
+
   const setStep = (step) => {
+    state.editStep = step;
     const project = state.project;
     const hasPlan = Boolean(project?.plan);
     const hasResult = Boolean(project?.result?.output);
     const rendering = project?.status === "rendering";
 
-    $$(".step-link").forEach((link) => {
+    $$("#editSteps .step-link").forEach((link) => {
       const n = Number(link.dataset.step);
       link.classList.toggle("is-active", n === step);
       link.classList.toggle("is-disabled", n === 2 ? !hasPlan : n === 3 ? !(hasPlan || hasResult || rendering) : false);
@@ -225,6 +299,7 @@
     $("#panelSource").classList.toggle("hidden", step !== 1);
     $("#panelPlan").classList.toggle("hidden", step !== 2);
     $("#panelRender").classList.toggle("hidden", step !== 3);
+    $("#panelFinal").classList.add("hidden");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -526,6 +601,9 @@
     setCutChoice($("#replanCut"), settings);
     $("#replanOrder").value = settings.order || "chronological";
 
+    renderSubtitleJobState(project);
+    loadFonts().then(() => applySubtitleState(project));
+    if (project.subtitles?.status === "running") startSubPolling();
     setStep(2);
   };
 
@@ -558,6 +636,1129 @@
     }
   };
 
+  /* ── Subtitles ─────────────────────────────────────────────── */
+
+  const COLOR_RE = /^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+  const normHex = (value) => {
+    const match = COLOR_RE.exec(String(value || "").trim());
+    if (!match) return null;
+    let digits = match[1];
+    if (digits.length === 3) {
+      digits = digits.split("").map((ch) => ch + ch).join("");
+    }
+    return `#${digits.toUpperCase()}`;
+  };
+
+  const setColorPair = (colorId, hexId, value) => {
+    const norm = normHex(value);
+    if (!norm) return;
+    $(colorId).value = norm.toLowerCase();
+    $(hexId).value = norm;
+    $(hexId).classList.remove("is-invalid");
+  };
+
+  const fontOptionLabel = (font) => {
+    if (font.diacritics === true) return `${font.family} ✓`;
+    if (font.diacritics === null) return `${font.family} ?`;
+    return `${font.family} — fără diacritice`;
+  };
+
+  const syncSubtitlePreview = () => {
+    const preview = $("#subtitlePreview");
+    if (!preview) return;
+    const select = $("#subFont");
+    const chosen = (state.fonts?.fonts || []).find((f) => f.family === select.value);
+    const base = normHex($("#subColorHex").value) || $("#subColor").value.toUpperCase();
+    const highlight = normHex($("#subHighlightHex").value) || $("#subHighlight").value.toUpperCase();
+    const size = Math.max(20, Math.min(42, Math.round(num($("#subSize").value, 62) * 0.48)));
+    preview.style.fontFamily = `"${(select.value || "Arial").replaceAll('"', "")}", "Segoe UI", sans-serif`;
+    preview.style.fontWeight = "700";
+    preview.style.fontSize = `${size}px`;
+    preview.style.textTransform = $("#subCase").value === "upper" ? "uppercase" : "none";
+    preview.style.fontStyle = "normal";
+    $$("#subtitlePreview .sub-preview-word").forEach((word) => {
+      word.style.color = word.dataset.preview === "hi" ? highlight : base;
+    });
+    const hint = $("#subFontHint");
+    if (hint) {
+      hint.textContent =
+        chosen && chosen.diacritics === false
+          ? "⚠ Fontul ales nu are toate diacriticele românești — se generează cu excepție (posibile pătrățele la ă â î ș ț)."
+          : "✓ = are toate diacriticele românești (ă â î ș ț și majuscule).";
+    }
+  };
+
+  const HINT_OK = "✓ = are toate diacriticele românești (ă â î ș ț și majuscule).";
+  const HINT_MISSING =
+    "⚠ Fontul ales nu are toate diacriticele românești — se generează cu excepție (posibile pătrățele la ă â î ș ț).";
+
+  const fillFontSelect = (select, hint, showAll, preferred, catalog) => {
+    if (!catalog) return;
+    if (catalog.error) {
+      select.innerHTML = '<option value="">Fonturile nu s-au putut încărca</option>';
+      if (hint) hint.textContent = HINT_OK;
+      return;
+    }
+    const current = preferred || select.value || catalog.default || "Arial";
+    const fonts = catalog.fonts || [];
+    const groups = [
+      ["Cu toate diacriticele românești ✓", fonts.filter((f) => f.diacritics === true)],
+      ["Fără verificare (lipsește fontTools)", fonts.filter((f) => f.diacritics === null)],
+    ];
+    if (showAll) {
+      groups.push([
+        "Fără toate diacriticele — posibile pătrățele la ă â î ș ț",
+        fonts.filter((f) => f.diacritics === false),
+      ]);
+    }
+    const option = (font) =>
+      `<option value="${escapeHtml(font.family)}">${escapeHtml(fontOptionLabel(font))}</option>`;
+    select.innerHTML =
+      groups
+        .filter(([, items]) => items.length)
+        .map(([label, items]) => `<optgroup label="${escapeHtml(label)}">${items.map(option).join("")}</optgroup>`)
+        .join("") || '<option value="">Niciun font disponibil</option>';
+    const has = (name) => Array.from(select.options).some((o) => o.value === name);
+    if (preferred && has(preferred)) select.value = preferred;
+    else if (has(current)) select.value = current;
+    else if (catalog.default && has(catalog.default)) select.value = catalog.default;
+    const chosen = (catalog.fonts || []).find((f) => f.family === select.value);
+    if (hint) hint.textContent = chosen && chosen.diacritics === false ? HINT_MISSING : HINT_OK;
+  };
+
+  const populateFontSelect = (preferred) => {
+    fillFontSelect($("#subFont"), $("#subFontHint"), $("#subShowAll").checked, preferred, state.fonts);
+    syncSubtitlePreview();
+  };
+
+  const populateFinalFontSelect = (preferred) => {
+    fillFontSelect($("#finalFont"), $("#finalFontHint"), $("#finalShowAll").checked, preferred, state.fonts);
+    syncFinalStylePreview();
+  };
+
+  const loadFonts = () => {
+    if (state.fonts) return Promise.resolve(state.fonts);
+    if (state.fontsPromise) return state.fontsPromise;
+    state.fontsPromise = api("/api/fonts")
+      .then((payload) => {
+        state.fonts = payload;
+        populateFontSelect();
+        populateFinalFontSelect();
+        return payload;
+      })
+      .catch((error) => {
+        state.fonts = { fonts: [], default: "Arial", style: {}, error: error.message };
+        populateFontSelect();
+        populateFinalFontSelect();
+        return state.fonts;
+      });
+    return state.fontsPromise;
+  };
+
+  const subtitleStyle = () => {
+    const color = normHex($("#subColorHex").value);
+    const highlight = normHex($("#subHighlightHex").value);
+    if (!color) {
+      throw new Error("Culoarea de bază nu este validă. Folosește hexazecimal, de exemplu #FFFFFF.");
+    }
+    if (!highlight) {
+      throw new Error("Culoarea cuvântului rostit nu este validă. Folosește hexazecimal, de exemplu #FFD24A.");
+    }
+    const defaults = state.fonts?.style || {};
+    return {
+      font: $("#subFont").value || defaults.font || "Arial",
+      font_size: Math.round(num($("#subSize").value, 62)),
+      bold: defaults.bold ?? true,
+      italic: defaults.italic ?? false,
+      color,
+      highlight,
+      outline_color: defaults.outline_color || "#000000",
+      outline: num($("#subOutline").value, 4),
+      shadow: num($("#subShadow").value, 2),
+      position: $("#subPosition").value,
+      margin_v: defaults.margin_v ?? 90,
+      max_chars: defaults.max_chars ?? 40,
+      max_words: Math.round(num($("#subMaxWords").value, 6)),
+      max_duration: defaults.max_duration ?? 3.5,
+      highlight_mode: $("#subMode").value,
+      uppercase: $("#subCase").value === "upper",
+      lead_in: defaults.lead_in ?? 0.08,
+      hold: defaults.hold ?? 0.35,
+    };
+  };
+
+  const stopSubPolling = () => {
+    if (state.subPollTimer) {
+      clearTimeout(state.subPollTimer);
+      state.subPollTimer = null;
+    }
+  };
+
+  const setSubProgress = (text, kind = "") => {
+    const el = $("#subProgress");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("is-error", kind === "error");
+    el.classList.toggle("is-done", kind === "done");
+    el.classList.toggle("is-busy", kind === "busy");
+  };
+
+  const updateRenderButton = () => {
+    const btn = $("#renderBtn");
+    if (!btn) return;
+    const sub = state.project?.subtitles;
+    const burn = $("#subBurn")?.checked;
+    const withSubs = Boolean(sub && sub.status === "done" && (sub.stats?.cues || 0) > 0 && burn);
+    btn.innerHTML = withSubs
+      ? 'Randează cu subtitrări <span aria-hidden="true">→</span>'
+      : 'Randează <span aria-hidden="true">→</span>';
+  };
+
+  const fillCuePreview = (container, noteEl, cues, total, style) => {
+    if (!container) return;
+    const shown = cues || [];
+    const count = total ?? shown.length;
+    if (noteEl) {
+      noteEl.textContent =
+        count > shown.length ? `Primele ${shown.length} din ${count} captions` : `${shown.length} captions`;
+    }
+    const hl = style?.highlight || "#FFD24A";
+    const base = style?.color || "#FFFFFF";
+    const attachLeading = new Set(Array.from(",.!?;:%)]}»”’…-–—/"));
+    const wordSpan = (word, index) => {
+      const text = String(word.text || "");
+      const glue = index > 0 && text && attachLeading.has(text[0]);
+      const sep = index === 0 || glue ? "" : " ";
+      return `${sep}<span class="sub-cue-word${index === 0 ? " is-first" : ""}" style="--hl:${escapeHtml(hl)};--base:${escapeHtml(base)}" title="${fmtDur(word.start)} → ${fmtDur(word.end)}">${escapeHtml(text)}</span>`;
+    };
+    container.innerHTML = shown
+      .map((cue) => {
+        const words = (cue.words || []).map(wordSpan).join("");
+        return `
+          <div class="sub-cue">
+            <span class="sub-cue-time">${fmtDur(cue.start)} → ${fmtDur(cue.end)}</span>
+            <span class="sub-cue-text">${words || escapeHtml(cue.text)}</span>
+          </div>`;
+      })
+      .join("");
+  };
+
+  const showSubtitleCues = (sub) => {
+    fillCuePreview($("#subCues"), $("#subPreviewNote"), sub.cues || [], sub.cues_total, sub.style);
+  };
+
+  const renderSubtitleJobState = (project) => {
+    const sub = project?.subtitles;
+    const button = $("#subGenerateBtn");
+    const resultEl = $("#subResult");
+    const warningsEl = $("#subWarnings");
+    if (!sub) {
+      button.disabled = false;
+      button.textContent = "Generează subtitrările";
+      setSubProgress("");
+      resultEl.classList.add("hidden");
+      warningsEl.classList.add("hidden");
+      updateRenderButton();
+      return;
+    }
+    if (sub.status === "running") {
+      button.disabled = true;
+      button.textContent = "Se generează...";
+      setSubProgress(sub.progress || "Transcriu...", "busy");
+      resultEl.classList.add("hidden");
+      updateRenderButton();
+      return;
+    }
+    button.disabled = false;
+    button.textContent = sub.status === "done" ? "Regenerează subtitrările" : "Generează subtitrările";
+    updateRenderButton();
+    if (sub.status === "error") {
+      setSubProgress(sub.error || "Generarea subtitrărilor a eșuat.", "error");
+      resultEl.classList.add("hidden");
+      warningsEl.classList.add("hidden");
+      return;
+    }
+    const stats = sub.stats || {};
+    const style = sub.style || {};
+    const warnings = sub.warnings || [];
+    warningsEl.classList.toggle("hidden", !warnings.length);
+    warningsEl.innerHTML = warnings.length
+      ? `<strong>Atenție</strong><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
+      : "";
+    if (!stats.cues) {
+      setSubProgress("Niciun cuvânt de subtitrat găsit.", "error");
+      resultEl.classList.add("hidden");
+      return;
+    }
+    setSubProgress(`✓ ${stats.cues} captions · ${stats.words} cuvinte`, "done");
+    resultEl.classList.remove("hidden");
+    const modeLabel =
+      { jump: "karaoke clasic", sweep: "umplere lină", active: "doar cuvântul rostit" }[
+        style.highlight_mode
+      ] || "karaoke";
+    const segs =
+      stats.segments_with_speech != null
+        ? ` · ${stats.segments_with_speech}/${stats.segments} segmente cu vorbire`
+        : "";
+    const sourceText = stats.source === "music" ? "vorbirea din piesă" : "vorbirea din clipuri";
+    const cached = stats.cached_clips ? ` · ${stats.cached_clips} din cache` : "";
+    const engineText =
+      stats.device === "cache" ? "din cache" : `${stats.device}/${stats.compute_type}`;
+    $("#subSummary").textContent =
+      `${stats.cues} captions · ${stats.words} cuvinte${segs} · font ${style.font} ${style.font_size} px · ` +
+      `${style.color} → ${style.highlight} (${modeLabel}) · ${sourceText} · ` +
+      `${stats.model}/${stats.language || "auto"} · ${engineText}${cached ? "" : cached}`;
+    const slug = project?.plan?.project?.slug || "framaflux";
+    const ass = $("#subDownloadAss");
+    if (sub.ass_url) ass.href = `${sub.ass_url}?v=${Date.now()}`;
+    ass.setAttribute("download", `${slug}_subtitrari.ass`);
+    const srt = $("#subDownloadSrt");
+    if (sub.srt_url) srt.href = `${sub.srt_url}?v=${Date.now()}`;
+    srt.setAttribute("download", `${slug}_subtitrari.srt`);
+    showSubtitleCues(sub);
+  };
+
+  const startSubPolling = () => {
+    stopSubPolling();
+    const tick = async () => {
+      if (!state.project) return;
+      try {
+        const project = await api(`/api/projects/${encodeURIComponent(state.project.id)}`);
+        if (state.project && state.project.id === project.id) {
+          state.project.subtitles = project.subtitles;
+          renderSubtitleJobState(project);
+        }
+        const sub = project.subtitles;
+        if (sub && sub.status === "running") {
+          state.subPollTimer = setTimeout(tick, 900);
+          return;
+        }
+        stopSubPolling();
+        if (sub?.status === "done") {
+          const cues = sub.stats?.cues || 0;
+          toast(
+            cues
+              ? "Subtitrări gata. Le poți descărca sau randa direct, cu ele arse în video."
+              : "Transcrierea s-a terminat, dar nu am găsit vorbire de subtitrat."
+          );
+        } else if (sub?.status === "error") {
+          toast(sub.error || "Generarea subtitrărilor a eșuat.", true);
+        }
+      } catch (error) {
+        stopSubPolling();
+        setSubProgress(error.message, "error");
+      }
+    };
+    state.subPollTimer = setTimeout(tick, 700);
+  };
+
+  const generateSubtitles = async () => {
+    if (!state.project?.plan || state.subBusy) return;
+    let style;
+    try {
+      style = subtitleStyle();
+    } catch (error) {
+      toast(error.message, true);
+      return;
+    }
+    if (!state.fonts) await loadFonts();
+    const chosenFont = (state.fonts?.fonts || []).find((f) => f.family === style.font);
+    const payload = {
+      style,
+      source: $("#subSource").value,
+      model: $("#subModel").value,
+      language: $("#subLanguage").value,
+      vad: $("#subVad").checked,
+      allow_missing_diacritics: Boolean(chosenFont && chosenFont.diacritics === false),
+    };
+    state.subBusy = true;
+    const button = $("#subGenerateBtn");
+    button.disabled = true;
+    setSubProgress("Pornesc transcrierea...", "busy");
+    try {
+      const project = await postJson(
+        `/api/projects/${encodeURIComponent(state.project.id)}/subtitles`,
+        payload
+      );
+      if (state.project && state.project.id === project.id) {
+        state.project.subtitles = project.subtitles;
+        renderSubtitleJobState(project);
+      }
+      startSubPolling();
+    } catch (error) {
+      setSubProgress(error.message, "error");
+      toast(error.message, true);
+      button.disabled = false;
+    } finally {
+      state.subBusy = false;
+    }
+  };
+
+  const applySubtitleState = (project) => {
+    const sub = project?.subtitles;
+    if (!sub) {
+      renderSubtitleJobState(project);
+      return;
+    }
+    const style = sub.style || {};
+    const settings = sub.settings || {};
+    if (settings.source) $("#subSource").value = settings.source;
+    if (settings.model) $("#subModel").value = settings.model;
+    if (settings.language != null) $("#subLanguage").value = settings.language;
+    if (settings.vad != null) $("#subVad").checked = Boolean(settings.vad);
+    if (style.color) setColorPair("#subColor", "#subColorHex", style.color);
+    if (style.highlight) setColorPair("#subHighlight", "#subHighlightHex", style.highlight);
+    if (style.font_size) $("#subSize").value = style.font_size;
+    if (style.position) $("#subPosition").value = style.position;
+    if (style.highlight_mode) $("#subMode").value = style.highlight_mode;
+    $("#subCase").value = style.uppercase ? "upper" : "normal";
+    if (style.max_words) $("#subMaxWords").value = style.max_words;
+    if (style.outline != null) $("#subOutline").value = style.outline;
+    if (style.shadow != null) $("#subShadow").value = style.shadow;
+    const fontName = style.font || state.fonts?.default || "Arial";
+    if (state.fonts) {
+      const entry = (state.fonts.fonts || []).find((f) => f.family === fontName);
+      $("#subShowAll").checked = Boolean(entry && entry.diacritics === false);
+      populateFontSelect($("#subShowAll").checked || !entry ? fontName : "");
+    }
+    syncSubtitlePreview();
+    renderSubtitleJobState(project);
+  };
+
+  const wireColorPair = (colorId, hexId, onChange = syncSubtitlePreview) => {
+    const color = $(colorId);
+    const hex = $(hexId);
+    color.addEventListener("input", () => {
+      hex.value = color.value.toUpperCase();
+      hex.classList.remove("is-invalid");
+      onChange();
+    });
+    hex.addEventListener("input", () => {
+      const norm = normHex(hex.value);
+      hex.classList.toggle("is-invalid", !norm);
+      if (norm) color.value = norm.toLowerCase();
+      onChange();
+    });
+    hex.addEventListener("blur", () => {
+      const norm = normHex(hex.value);
+      if (norm) hex.value = norm;
+      hex.classList.toggle("is-invalid", !norm);
+    });
+  };
+
+  /* ── Final video (no timeline) ────────────────────────────── */
+
+  const renderWarningsInto = (el, warnings) => {
+    if (!el) return;
+    const list = (warnings || []).filter(Boolean);
+    el.classList.toggle("hidden", !list.length);
+    el.innerHTML = list.length
+      ? `<strong>Atenție</strong><ul>${list.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
+      : "";
+  };
+
+  const setFinalProgress = (selector, text, kind = "") => {
+    const el = $(selector);
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("is-error", kind === "error");
+    el.classList.toggle("is-done", kind === "done");
+    el.classList.toggle("is-busy", kind === "busy");
+  };
+
+  const updateFinalTextMeta = () => {
+    const value = $("#finalText").value;
+    const words = value.trim() ? value.trim().split(/\s+/).length : 0;
+    $("#finalTextMeta").textContent = `${words} cuvinte · ${value.length} caractere`;
+  };
+
+  const finalStatuses = (project) => ({
+    transcript: project?.transcript?.status || null,
+    subtitles: project?.subtitles?.status || null,
+    render: project?.render?.status || null,
+  });
+
+  const finalJobsRunning = (project) =>
+    ["transcript", "subtitles", "render"].some((key) => project?.[key]?.status === "running");
+
+  const stopFinalPolling = () => {
+    if (state.finalPollTimer) {
+      clearTimeout(state.finalPollTimer);
+      state.finalPollTimer = null;
+    }
+  };
+
+  const syncFinalStylePreview = () => {
+    const preview = $("#finalStylePreview");
+    if (!preview) return;
+    const select = $("#finalFont");
+    const base = normHex($("#finalColorHex").value) || ($("#finalColor").value || "#FFFFFF").toUpperCase();
+    const highlight =
+      normHex($("#finalHighlightHex").value) || ($("#finalHighlight").value || "#FFD24A").toUpperCase();
+    const size = Math.max(20, Math.min(42, Math.round(num($("#finalSize").value, 62) * 0.48)));
+    preview.style.fontFamily = `"${(select.value || "Arial").replaceAll('"', "")}", "Segoe UI", sans-serif`;
+    preview.style.fontWeight = "700";
+    preview.style.fontSize = `${size}px`;
+    preview.style.textTransform = $("#finalCase").value === "upper" ? "uppercase" : "none";
+    preview.style.fontStyle = "normal";
+    $$("#finalStylePreview .sub-preview-word").forEach((word) => {
+      word.style.color = word.dataset.preview === "hi" ? highlight : base;
+    });
+  };
+
+  const finalSubtitleStyle = () => {
+    const color = normHex($("#finalColorHex").value);
+    const highlight = normHex($("#finalHighlightHex").value);
+    if (!color) {
+      throw new Error("Culoarea de bază nu este validă. Folosește hexazecimal, de exemplu #FFFFFF.");
+    }
+    if (!highlight) {
+      throw new Error("Culoarea cuvântului rostit nu este validă. Folosește hexazecimal, de exemplu #FFD24A.");
+    }
+    const defaults = state.fonts?.style || {};
+    return {
+      font: $("#finalFont").value || defaults.font || "Arial",
+      font_size: Math.round(num($("#finalSize").value, 62)),
+      bold: defaults.bold ?? true,
+      italic: defaults.italic ?? false,
+      color,
+      highlight,
+      outline_color: defaults.outline_color || "#000000",
+      outline: num($("#finalOutline").value, 4),
+      shadow: num($("#finalShadow").value, 2),
+      position: $("#finalPosition").value,
+      margin_v: defaults.margin_v ?? 90,
+      max_chars: defaults.max_chars ?? 40,
+      max_words: Math.round(num($("#finalMaxWords").value, 6)),
+      max_duration: defaults.max_duration ?? 3.5,
+      highlight_mode: $("#finalMode").value,
+      uppercase: $("#finalCase").value === "upper",
+      lead_in: defaults.lead_in ?? 0.08,
+      hold: defaults.hold ?? 0.35,
+    };
+  };
+
+  const applyFinalStyle = (sub) => {
+    if (!sub) {
+      syncFinalStylePreview();
+      return;
+    }
+    const style = sub.style || {};
+    const settings = sub.settings || {};
+    if (settings.model && Array.from($("#finalModel").options).some((o) => o.value === settings.model)) {
+      $("#finalModel").value = settings.model;
+    }
+    if (settings.language != null) {
+      const lang = settings.language || "auto";
+      if (Array.from($("#finalLanguage").options).some((o) => o.value === lang)) {
+        $("#finalLanguage").value = lang;
+      }
+    }
+    if (settings.vad != null) $("#finalVad").checked = Boolean(settings.vad);
+    if (style.color) setColorPair("#finalColor", "#finalColorHex", style.color);
+    if (style.highlight) setColorPair("#finalHighlight", "#finalHighlightHex", style.highlight);
+    if (style.font_size) $("#finalSize").value = style.font_size;
+    if (style.position) $("#finalPosition").value = style.position;
+    if (style.highlight_mode) $("#finalMode").value = style.highlight_mode;
+    $("#finalCase").value = style.uppercase ? "upper" : "normal";
+    if (style.max_words) $("#finalMaxWords").value = style.max_words;
+    if (style.outline != null) $("#finalOutline").value = style.outline;
+    if (style.shadow != null) $("#finalShadow").value = style.shadow;
+    const fontName = style.font || state.fonts?.default || "Arial";
+    const entry = (state.fonts?.fonts || []).find((f) => f.family === fontName);
+    $("#finalShowAll").checked = Boolean(entry && entry.diacritics === false);
+    populateFinalFontSelect(fontName);
+    syncFinalStylePreview();
+  };
+
+  const refreshFinalUI = (project) => {
+    state.final = project || null;
+    const hasProject = Boolean(project?.id);
+    $("#finalCard2").classList.toggle("is-locked", !hasProject);
+    $("#finalCard3").classList.toggle("is-locked", !hasProject);
+
+    const infoEl = $("#finalVideoInfo");
+    if (!hasProject) {
+      infoEl.classList.add("hidden");
+      infoEl.innerHTML = "";
+      $("#finalOutputHint").textContent = "final_subtitrari.mp4";
+      $("#finalDraftTxt").classList.add("hidden");
+      $("#finalDraftCues").classList.add("hidden");
+      $("#finalTranscribeBtn").disabled = true;
+      $("#finalSaveTextBtn").disabled = true;
+      $("#finalLoadTextBtn").disabled = true;
+      $("#finalSubsBtn").disabled = true;
+      $("#finalSubsResult").classList.add("hidden");
+      $("#finalRenderBtn").disabled = true;
+      $("#finalRenderResult").classList.add("hidden");
+      $("#finalRenderError").classList.add("hidden");
+      ["#finalTranscribeProgress", "#finalTextStatus", "#finalSubsProgress", "#finalRenderProgress"].forEach((s) =>
+        setFinalProgress(s, "")
+      );
+      renderWarningsInto($("#finalTextWarnings"), []);
+      renderWarningsInto($("#finalSubWarnings"), []);
+      updateFinalSteps();
+      return;
+    }
+    $("#finalTranscribeBtn").disabled = false;
+    $("#finalSaveTextBtn").disabled = false;
+    $("#finalLoadTextBtn").disabled = false;
+
+    const outputs = project.outputs || {};
+    const video = project.video || {};
+    const nameInput = $("#finalName");
+    if (document.activeElement !== nameInput) nameInput.value = project.name || outputs.label || "";
+    if (project.name) nameInput.placeholder = `ex. ${project.name}`;
+
+    infoEl.classList.remove("hidden");
+    infoEl.innerHTML =
+      `<strong>${escapeHtml(video.file || "video")}</strong> · ${fmtDur(video.duration)} · ` +
+      `${escapeHtml(String(video.width || "?"))}×${escapeHtml(String(video.height || "?"))} · ` +
+      `${Number(video.fps || 0).toFixed(2)} fps` +
+      `${video.has_audio === false ? ' · <span class="gold">fără pistă audio</span>' : ""}` +
+      `<br />Nume final: <span class="gold">${escapeHtml(project.name || outputs.label || "")}</span>` +
+      `<br />Fișiere derivate: <strong>${escapeHtml(outputs.video || "")}</strong> · ` +
+      `${escapeHtml(outputs.ass || "")} · ${escapeHtml(outputs.srt || "")} · ${escapeHtml(outputs.json || "")}` +
+      `<br />Sursa rămâne neatinsă: ${escapeHtml(video.path || "")}`;
+    $("#finalOutputHint").textContent = outputs.video || "final_subtitrari.mp4";
+
+    /* Text */
+    const textarea = $("#finalText");
+    const serverText = String(project.text || "");
+    const transcript = project.transcript || null;
+    if (!state.finalTextDirty && document.activeElement !== textarea && textarea.value !== serverText) {
+      textarea.value = serverText;
+    }
+    updateFinalTextMeta();
+    state.finalServerText = serverText;
+
+    const draftLink = $("#finalDraftTxt");
+    const transcribeBtn = $("#finalTranscribeBtn");
+    const textWarnings = [...((transcript && transcript.warnings) || [])];
+    if (transcript?.status === "done" && transcript.txt_url) {
+      draftLink.href = `${transcript.txt_url}?v=${Date.now()}`;
+      draftLink.setAttribute("download", outputs.draft_txt || `${video.file || "video"}_transcriere.txt`);
+      draftLink.classList.remove("hidden");
+    } else {
+      draftLink.classList.add("hidden");
+    }
+    if (transcript?.status === "running") {
+      transcribeBtn.disabled = true;
+      transcribeBtn.textContent = "Se transcrie local...";
+      setFinalProgress("#finalTranscribeProgress", transcript.progress || "Transcriu local (Whisper)...", "busy");
+    } else {
+      transcribeBtn.disabled = false;
+      transcribeBtn.textContent =
+        transcript?.status === "done"
+          ? "Regenerează draftul textului (local)"
+          : "Generează draftul textului (local)";
+      if (transcript?.status === "done") {
+        const ts = transcript.stats || {};
+        const engine = ts.device === "cache" ? "din cache" : `${ts.device}/${ts.compute_type}`;
+        setFinalProgress(
+          "#finalTranscribeProgress",
+          `✓ draft gata · ${ts.cues ?? 0} captions · ${ts.model}/${ts.language || "auto"} (${engine})`,
+          "done"
+        );
+      } else if (transcript?.status === "error") {
+        setFinalProgress("#finalTranscribeProgress", transcript.error || "Transcrierea a eșuat.", "error");
+      } else {
+        setFinalProgress("#finalTranscribeProgress", "");
+      }
+    }
+    if (
+      state.finalTextDirty &&
+      transcript?.status === "done" &&
+      serverText &&
+      serverText === String(transcript.text || "") &&
+      textarea.value !== serverText
+    ) {
+      textWarnings.push(
+        "Draftul generat nu a suprascris textul din casetă (ai modificări nesalvate). Salvează textul tău sau descarcă draftul .txt."
+      );
+    }
+    renderWarningsInto($("#finalTextWarnings"), textWarnings);
+
+    const draftCues = $("#finalDraftCues");
+    if (transcript?.status === "done" && (transcript.cues || []).length) {
+      draftCues.classList.remove("hidden");
+      fillCuePreview(
+        draftCues,
+        null,
+        transcript.cues || [],
+        transcript.cues_total,
+        { color: "#FFFFFF", highlight: "#FFD24A" }
+      );
+    } else {
+      draftCues.classList.add("hidden");
+      draftCues.innerHTML = "";
+    }
+
+    /* Subtitles */
+    const sub = project.subtitles || null;
+    const subsBtn = $("#finalSubsBtn");
+    const subResult = $("#finalSubsResult");
+    const subWarnings = [...((sub && sub.warnings) || [])];
+    if (!sub) {
+      subsBtn.disabled = false;
+      subsBtn.textContent = "Generează subtitrările";
+      setFinalProgress("#finalSubsProgress", "");
+      subResult.classList.add("hidden");
+    } else if (sub.status === "running") {
+      subsBtn.disabled = true;
+      subsBtn.textContent = "Se generează...";
+      setFinalProgress("#finalSubsProgress", sub.progress || "Aliniez textul pe voce...", "busy");
+      subResult.classList.add("hidden");
+    } else if (sub.status === "error") {
+      subsBtn.disabled = false;
+      subsBtn.textContent = "Generează subtitrările";
+      setFinalProgress("#finalSubsProgress", sub.error || "Generarea subtitrărilor a eșuat.", "error");
+      subResult.classList.add("hidden");
+    } else {
+      subsBtn.disabled = false;
+      subsBtn.textContent = "Regenerează subtitrările";
+      const stats = sub.stats || {};
+      if (!stats.cues) {
+        setFinalProgress(
+          "#finalSubsProgress",
+          "Niciun cuvânt de subtitrat găsit. Verifică textul sau încearcă alt model Whisper / fără VAD.",
+          "error"
+        );
+        subResult.classList.add("hidden");
+      } else {
+        setFinalProgress("#finalSubsProgress", `✓ ${stats.cues} captions · ${stats.words} cuvinte`, "done");
+        subResult.classList.remove("hidden");
+        const style = sub.style || {};
+        const modeLabel =
+          { jump: "karaoke clasic", sweep: "umplere lină", active: "doar cuvântul rostit" }[
+            style.highlight_mode
+          ] || "karaoke";
+        const align = stats.aligned;
+        const alignText = align
+          ? `text aliniat ${align.matched}/${align.script_tokens} cuvinte (${align.interpolated} interpolate)`
+          : "transcriere directă (fără text atașat)";
+        const engine = stats.device === "cache" ? "din cache" : `${stats.device}/${stats.compute_type}`;
+        const staleNote = sub.stale ? " · ⚠ text schimbat după generare — regenerează" : "";
+        $("#finalSubSummary").textContent =
+          `${stats.cues} captions · ${stats.words} cuvinte · ${alignText} · ` +
+          `font ${style.font} ${style.font_size} px · ${style.color} → ${style.highlight} (${modeLabel}) · ` +
+          `${stats.model}/${stats.language || "auto"} (${engine})${staleNote}`;
+        const link = (selector, url, filename) => {
+          const el = $(selector);
+          if (!el) return;
+          el.href = `${url}?v=${Date.now()}`;
+          el.setAttribute("download", filename);
+        };
+        link("#finalSubAss", sub.ass_url, outputs.ass || "subtitrari.ass");
+        link("#finalSubSrt", sub.srt_url, outputs.srt || "subtitrari.srt");
+        link("#finalSubJson", sub.json_url, outputs.json || "subtitrari.json");
+        fillCuePreview($("#finalSubCues"), $("#finalSubNote"), sub.cues || [], sub.cues_total, style);
+        if (sub.stale) {
+          subWarnings.push(
+            "Textul s-a schimbat după generarea subtitrărilor; regenerează-le înainte de ardere."
+          );
+        }
+      }
+    }
+    renderWarningsInto($("#finalSubWarnings"), subWarnings);
+
+    /* Render */
+    const render = project.render || null;
+    const renderBtn = $("#finalRenderBtn");
+    const renderResult = $("#finalRenderResult");
+    const renderError = $("#finalRenderError");
+    const subsReady = sub?.status === "done" && (sub?.stats?.cues || 0) > 0 && !sub?.stale;
+    if (render?.status === "running") {
+      renderBtn.disabled = true;
+      renderBtn.innerHTML = 'Se arde... <span aria-hidden="true">…</span>';
+      setFinalProgress("#finalRenderProgress", render.progress || "Ard subtitrările...", "busy");
+      renderResult.classList.add("hidden");
+      renderError.classList.add("hidden");
+    } else {
+      renderBtn.disabled = !subsReady;
+      renderBtn.innerHTML =
+        render?.status === "done"
+          ? 'Re-arde într-un MP4 nou <span aria-hidden="true">→</span>'
+          : 'Arde subtitrările în MP4 nou <span aria-hidden="true">→</span>';
+      if (render?.status === "error") {
+        setFinalProgress("#finalRenderProgress", "");
+        renderError.classList.remove("hidden");
+        renderError.innerHTML = `<strong>Arderea nu a reușit</strong><ul><li>${escapeHtml(
+          render.error || "Eroare necunoscută la FFmpeg."
+        )}</li></ul>`;
+        renderResult.classList.add("hidden");
+      } else if (render?.status === "done" && render.result?.output) {
+        const result = render.result;
+        setFinalProgress(
+          "#finalRenderProgress",
+          `✓ MP4 nou cu subtitrări arse · ${fmtBytes(result.size_bytes)} · ${Number(result.elapsed_seconds || 0).toFixed(1)}s`,
+          "done"
+        );
+        renderError.classList.add("hidden");
+        renderResult.classList.remove("hidden");
+        const videoKey = `${project.video_url}|${render.updated_at || result.output}`;
+        if (state.finalVideoKey !== videoKey) {
+          state.finalVideoKey = videoKey;
+          const videoEl = $("#finalResultVideo");
+          videoEl.src = `${project.video_url}?v=${Date.now()}`;
+          videoEl.load();
+        }
+        $("#finalResultDuration").textContent = fmtDur(result.duration || video.duration);
+        $("#finalDownloadBtn").href = `${project.download_url}?v=${Date.now()}`;
+        $("#finalDownloadBtn").setAttribute("download", outputs.video || "final_subtitrari.mp4");
+        $("#finalOutputPath").textContent = result.output || "";
+        const stats = [
+          ["DURATĂ", fmtDur(result.duration || video.duration)],
+          ["DIMENSIUNE", fmtBytes(result.size_bytes)],
+          ["REZOLUȚIE", `${result.width || "?"}×${result.height || "?"}`],
+          ["FPS", `${Number(result.fps || 0).toFixed(2)}`],
+          ["ARSĂ ÎN", `${Number(result.elapsed_seconds || 0).toFixed(1)}s`],
+          ["SURSA", "neatinsă"],
+        ];
+        $("#finalResultStats").innerHTML = stats
+          .map(
+            ([label, value]) =>
+              `<div class="stat"><div class="stat-label">${escapeHtml(label)}</div><div class="stat-value">${escapeHtml(value)}</div></div>`
+          )
+          .join("");
+      } else {
+        setFinalProgress("#finalRenderProgress", "");
+        renderError.classList.add("hidden");
+        renderResult.classList.add("hidden");
+      }
+    }
+    updateFinalSteps();
+  };
+
+  const notifyFinalTransitions = (prev, project) => {
+    const cur = finalStatuses(project);
+    if (prev.transcript !== cur.transcript) {
+      if (cur.transcript === "done") {
+        const cues = project.transcript?.stats?.cues || 0;
+        toast(
+          cues
+            ? "Draftul textului e gata. Corectează-l liber sau lipește textul tău și salvează."
+            : "Transcrierea s-a terminat, dar nu am găsit vorbire de subtitrat."
+        );
+      } else if (cur.transcript === "error") {
+        toast(project.transcript?.error || "Transcrierea a eșuat.", true);
+      }
+    }
+    if (prev.subtitles !== cur.subtitles) {
+      if (cur.subtitles === "done") {
+        const cues = project.subtitles?.stats?.cues || 0;
+        toast(
+          cues
+            ? "Subtitrări gata. Verifică previzualizarea și arde-le în MP4."
+            : "Nu am găsit cuvinte de subtitrat. Verifică textul sau modelul Whisper.",
+          !cues
+        );
+      } else if (cur.subtitles === "error") {
+        toast(project.subtitles?.error || "Generarea subtitrărilor a eșuat.", true);
+      }
+    }
+    if (prev.render !== cur.render) {
+      if (cur.render === "done") {
+        toast("Video final cu subtitrări gata. Sursa a rămas neatinsă.");
+      } else if (cur.render === "error") {
+        toast(project.render?.error || "Arderea subtitrărilor a eșuat.", true);
+      }
+    }
+    state.finalPrev = cur;
+  };
+
+  const startFinalPolling = () => {
+    stopFinalPolling();
+    const tick = async () => {
+      const id = state.final?.id;
+      if (!id) return;
+      try {
+        const project = await api(`/api/final/projects/${encodeURIComponent(id)}`);
+        if (!state.final || state.final.id !== project.id) return;
+        const prev = state.finalPrev;
+        refreshFinalUI(project);
+        notifyFinalTransitions(prev, project);
+        if (finalJobsRunning(project)) {
+          state.finalPollTimer = setTimeout(tick, 1000);
+          return;
+        }
+        stopFinalPolling();
+        loadProjects();
+      } catch (error) {
+        stopFinalPolling();
+        toast(error.message, true);
+      }
+    };
+    state.finalPollTimer = setTimeout(tick, 600);
+  };
+
+  const createFinalProject = async () => {
+    if (state.finalBusy) return;
+    const isUpload = state.finalSource === "upload";
+    const localPath = $("#finalVideoPath").value.trim();
+    if (!isUpload && !localPath) {
+      toast("Scrie calea videoului final sau încarcă fișierul.", true);
+      return;
+    }
+    if (isUpload && !state.finalFile) {
+      toast("Alege videoul final de încărcat.", true);
+      return;
+    }
+    state.finalBusy = true;
+    validateFinalForm();
+    setFinalProgress("#finalCreateStatus", isUpload ? "Încarc videoul final..." : "Deschid videoul final...", "busy");
+    try {
+      let uploadId = null;
+      if (isUpload) {
+        const limit = (state.defaults?.max_upload_mb || 4096) * 1024 * 1024;
+        if (state.finalFile.size > limit) {
+          throw new Error(`Videoul depășește limita de ${fmtBytes(limit)}.`);
+        }
+        if (!state.finalUploadId) {
+          const form = new FormData();
+          form.append("file", state.finalFile, state.finalFile.name);
+          const uploaded = await api("/api/final/uploads", { method: "POST", body: form });
+          state.finalUploadId = uploaded.upload_id;
+        }
+        uploadId = state.finalUploadId;
+      }
+      const name = $("#finalName").value.trim() || null;
+      const project = await postJson("/api/final/projects", {
+        video: uploadId ? null : localPath,
+        upload_id: uploadId,
+        name,
+      });
+      state.finalTextDirty = false;
+      state.finalVideoKey = null;
+      state.finalPrev = finalStatuses(project);
+      refreshFinalUI(project);
+      setFinalProgress("#finalCreateStatus", "✓ Video final pregătit.", "done");
+      setFinalStep(2);
+      loadProjects();
+      toast("Video final pregătit. Pașii următori sunt opționali — poți lipi direct textul corectat.");
+    } catch (error) {
+      setFinalProgress("#finalCreateStatus", error.message, "error");
+      toast(error.message, true);
+    } finally {
+      state.finalBusy = false;
+      validateFinalForm();
+    }
+  };
+
+  const transcribeFinal = async () => {
+    if (!state.final) return;
+    if (finalJobsRunning(state.final)) {
+      toast("Un job este încă în curs. Așteaptă să se termine.", true);
+      return;
+    }
+    try {
+      const prev = finalStatuses(state.final);
+      const project = await postJson(`/api/final/projects/${encodeURIComponent(state.final.id)}/transcribe`, {
+        model: $("#finalModel").value,
+        language: $("#finalLanguage").value,
+        vad: $("#finalVad").checked,
+      });
+      state.finalPrev = prev;
+      refreshFinalUI(project);
+      startFinalPolling();
+    } catch (error) {
+      setFinalProgress("#finalTranscribeProgress", error.message, "error");
+      toast(error.message, true);
+    }
+  };
+
+  const saveFinalText = async ({ silent = false } = {}) => {
+    if (!state.final) return false;
+    const btn = $("#finalSaveTextBtn");
+    btn.disabled = true;
+    try {
+      const project = await api(`/api/final/projects/${encodeURIComponent(state.final.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: $("#finalText").value,
+          name: $("#finalName").value.trim() || null,
+        }),
+      });
+      state.finalTextDirty = false;
+      const hadSubs = Boolean(project.subtitles);
+      refreshFinalUI(project);
+      if (!hadSubs) applyFinalStyle(project.subtitles);
+      setFinalProgress("#finalTextStatus", "✓ Text salvat.", "done");
+      if (!silent) toast("Textul a fost salvat în proiect.");
+      return true;
+    } catch (error) {
+      setFinalProgress("#finalTextStatus", error.message, "error");
+      if (!silent) toast(error.message, true);
+      return false;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  const generateFinalSubtitles = async () => {
+    if (!state.final) return;
+    if (finalJobsRunning(state.final)) {
+      toast("Un job este încă în curs. Așteaptă să se termine.", true);
+      return;
+    }
+    let style;
+    try {
+      style = finalSubtitleStyle();
+    } catch (error) {
+      toast(error.message, true);
+      return;
+    }
+    if (!state.fonts) await loadFonts();
+    const chosen = (state.fonts?.fonts || []).find((f) => f.family === style.font);
+    const payload = {
+      text: $("#finalText").value,
+      style,
+      model: $("#finalModel").value,
+      language: $("#finalLanguage").value,
+      vad: $("#finalVad").checked,
+      allow_missing_diacritics: Boolean(chosen && chosen.diacritics === false),
+    };
+    const btn = $("#finalSubsBtn");
+    btn.disabled = true;
+    try {
+      let current = state.final;
+      const wantedName = $("#finalName").value.trim() || null;
+      if (wantedName && wantedName !== current.name) {
+        current = await api(`/api/final/projects/${encodeURIComponent(current.id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: wantedName }),
+        });
+        refreshFinalUI(current);
+      }
+      const prev = finalStatuses(current);
+      const project = await postJson(`/api/final/projects/${encodeURIComponent(current.id)}/subtitles`, payload);
+      state.finalTextDirty = false;
+      state.finalPrev = prev;
+      refreshFinalUI(project);
+      startFinalPolling();
+    } catch (error) {
+      setFinalProgress("#finalSubsProgress", error.message, "error");
+      toast(error.message, true);
+      btn.disabled = false;
+    }
+  };
+
+  const renderFinal = async () => {
+    if (!state.final) return;
+    if (finalJobsRunning(state.final)) {
+      toast("Un job este încă în curs. Așteaptă să se termine.", true);
+      return;
+    }
+    const btn = $("#finalRenderBtn");
+    btn.disabled = true;
+    try {
+      const prev = finalStatuses(state.final);
+      const project = await postJson(`/api/final/projects/${encodeURIComponent(state.final.id)}/render`, {
+        crf: 18,
+        preset: "medium",
+      });
+      state.finalPrev = prev;
+      state.finalVideoKey = null;
+      refreshFinalUI(project);
+      startFinalPolling();
+    } catch (error) {
+      toast(error.message, true);
+      refreshFinalUI(state.final);
+    }
+  };
+
+  const openFinalProject = async (projectId) => {
+    try {
+      const project = await api(`/api/final/projects/${encodeURIComponent(projectId)}`);
+      stopFinalPolling();
+      state.final = project;
+      state.finalTextDirty = false;
+      state.finalVideoKey = null;
+      state.finalPrev = finalStatuses(project);
+      await loadFonts();
+      state.finalStyleApplied = true;
+      setWorkflow("final");
+      refreshFinalUI(project);
+      applyFinalStyle(project.subtitles);
+      const step = project.subtitles?.status === "done" || project.render ? 3 : 2;
+      state.finalStep = step;
+      updateFinalSteps();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (finalJobsRunning(project)) startFinalPolling();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+
+  const resetFinal = () => {
+    stopFinalPolling();
+    state.final = null;
+    state.finalStep = 1;
+    state.finalFile = null;
+    state.finalUploadId = null;
+    state.finalBusy = false;
+    state.finalTextDirty = false;
+    state.finalVideoKey = null;
+    state.finalStyleApplied = false;
+    state.finalPrev = { transcript: null, subtitles: null, render: null };
+    $("#finalVideoPath").value = "";
+    $("#finalName").value = "";
+    $("#finalOutputHint").textContent = "final_subtitrari.mp4";
+    $("#finalText").value = "";
+    $("#finalVideoInput").value = "";
+    $("#finalTextFile").value = "";
+    $("#finalUploadMeta").textContent = "sau alege fișierul";
+    $("#finalUploadMeta").classList.remove("has-files");
+    updateFinalTextMeta();
+    setFinalProgress("#finalCreateStatus", "");
+    refreshFinalUI(null);
+    setWorkflow("final");
+    setFinalStep(1, false);
+    validateFinalForm();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const validateFinalForm = () => {
+    const btn = $("#finalCreateBtn");
+    if (!btn) return;
+    if (state.finalBusy) {
+      btn.disabled = true;
+      return;
+    }
+    const ready =
+      state.finalSource === "local" ? Boolean($("#finalVideoPath").value.trim()) : Boolean(state.finalFile);
+    btn.disabled = !ready;
+  };
+
+  const finalSetSource = (mode) => {
+    state.finalSource = mode === "upload" ? "upload" : "local";
+    $("#finalSourceLocal").classList.toggle("hidden", state.finalSource !== "local");
+    $("#finalSourceUpload").classList.toggle("hidden", state.finalSource !== "upload");
+    $("#finalTabLocal").classList.toggle("is-active", state.finalSource === "local");
+    $("#finalTabUpload").classList.toggle("is-active", state.finalSource === "upload");
+    $("#finalTabLocal").setAttribute("aria-selected", String(state.finalSource === "local"));
+    $("#finalTabUpload").setAttribute("aria-selected", String(state.finalSource === "upload"));
+    validateFinalForm();
+  };
+
+  const setFinalFile = (fileList) => {
+    const file = Array.from(fileList || [])[0];
+    if (!file) return;
+    if (!VIDEO_EXT.includes(ext(file.name))) {
+      toast("Videoul final trebuie să fie un fișier video (MP4, MOV, MKV...).", true);
+      return;
+    }
+    state.finalFile = file;
+    state.finalUploadId = null;
+    const meta = $("#finalUploadMeta");
+    meta.textContent = `${file.name} · ${fmtBytes(file.size)}`;
+    meta.classList.add("has-files");
+    validateFinalForm();
+  };
+
   /* ── Render ────────────────────────────────────────────────── */
 
   const renderProject = async () => {
@@ -568,10 +1769,18 @@
       return;
     }
     try {
-      await postJson(`/api/projects/${encodeURIComponent(state.project.id)}/render`);
+      const started = await postJson(
+        `/api/projects/${encodeURIComponent(state.project.id)}/render`,
+        { burn_subtitles: $("#subBurn").checked }
+      );
       state.project.status = "rendering";
       state.project.result = null;
-      showRenderProgress("Se pregătește randarea...", 12);
+      showRenderProgress(
+        started?.burn_subtitles
+          ? "Se pregătește randarea cu subtitrări arse..."
+          : "Se pregătește randarea...",
+        12
+      );
       setStep(3);
       startPolling();
     } catch (error) {
@@ -651,8 +1860,9 @@
     $("#renderResult").classList.remove("hidden");
 
     $("#renderTitle").textContent = plan.project?.name || "Randare finalizată";
+    const burned = Boolean(result.subtitles);
     $("#renderSubtitle").textContent = report.ok
-      ? "MP4 verificat: tăieturi pe ritm, audio normalizat, durată exactă."
+      ? `MP4 verificat: tăieturi pe ritm, audio normalizat, durată exactă${burned ? ", subtitrări arse în imagine" : ""}.`
       : "MP4 generat, dar verificarea a semnalat problemele de mai jos.";
 
     const video = $("#resultVideo");
@@ -667,6 +1877,7 @@
       ["MĂRIME", fmtBytes(result.size_bytes)],
       ["RANDARE", `${Number(result.elapsed_seconds || 0).toFixed(1)}s`],
       ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—"],
+      ["SUBTITRĂRI", burned ? "arse în video" : "fără"],
     ];
     $("#resultStats").innerHTML = stats
       .map(
@@ -710,6 +1921,7 @@
     try {
       const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
       state.project = project;
+      if (state.workflow !== "edit") setWorkflow("edit");
       if (project.status === "rendering") {
         showRenderProgress(project.progress || "Randarea continuă...", 40);
         setStep(3);
@@ -777,6 +1989,7 @@
 
   const resetToSource = () => {
     stopPolling();
+    stopSubPolling();
     state.project = null;
     state.uploadId = null;
     setStatus("");
@@ -795,6 +2008,20 @@
     $("#renderBtn").addEventListener("click", renderProject);
     $("#retryRenderBtn").addEventListener("click", renderProject);
     $("#replanBtn").addEventListener("click", replan);
+    $("#subGenerateBtn").addEventListener("click", generateSubtitles);
+    $("#subShowAll").addEventListener("change", () => {
+      populateFontSelect($("#subFont").value);
+    });
+    $("#subFont").addEventListener("change", () => {
+      populateFontSelect($("#subFont").value);
+    });
+    ["#subSize", "#subCase"].forEach((selector) => {
+      $(selector).addEventListener("input", syncSubtitlePreview);
+      $(selector).addEventListener("change", syncSubtitlePreview);
+    });
+    $("#subBurn").addEventListener("change", updateRenderButton);
+    wireColorPair("#subColor", "#subColorHex");
+    wireColorPair("#subHighlight", "#subHighlightHex");
     $("#backToSourceBtn").addEventListener("click", resetToSource);
     $("#backToPlanBtn").addEventListener("click", () => {
       if (state.project?.plan) showProject(state.project);
@@ -851,9 +2078,11 @@
     });
     $("#recentProjects").addEventListener("click", (event) => {
       const button = event.target.closest("[data-project]");
-      if (button) openProject(button.dataset.project);
+      if (!button) return;
+      if (button.dataset.kind === "final") openFinalProject(button.dataset.project);
+      else openProject(button.dataset.project);
     });
-    $$(".step-link").forEach((link) => {
+    $$("#editSteps .step-link").forEach((link) => {
       link.addEventListener("click", () => {
         if (link.classList.contains("is-disabled")) return;
         const step = Number(link.dataset.step);
@@ -864,6 +2093,56 @@
           else if (state.project?.status === "rendering") startPolling();
           setStep(3);
         }
+      });
+    });
+
+    /* Final-video workflow (no timeline) */
+    $("#modeEdit").addEventListener("click", () => setWorkflow("edit"));
+    $("#modeFinal").addEventListener("click", () => setWorkflow("final"));
+    $("#finalTabLocal").addEventListener("click", () => finalSetSource("local"));
+    $("#finalTabUpload").addEventListener("click", () => finalSetSource("upload"));
+    $("#finalVideoPath").addEventListener("input", validateFinalForm);
+    wireDropzone($("#finalVideoDrop"), setFinalFile);
+    $("#finalCreateBtn").addEventListener("click", createFinalProject);
+    $("#finalTranscribeBtn").addEventListener("click", transcribeFinal);
+    $("#finalSaveTextBtn").addEventListener("click", () => saveFinalText());
+    $("#finalText").addEventListener("input", () => {
+      state.finalTextDirty = true;
+      updateFinalTextMeta();
+      setFinalProgress("#finalTextStatus", "● modificări nesalvate — apasă Salvează textul.", "busy");
+    });
+    $("#finalLoadTextBtn").addEventListener("click", () => $("#finalTextFile").click());
+    $("#finalTextFile").addEventListener("change", async () => {
+      const input = $("#finalTextFile");
+      const file = input.files && input.files[0];
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        $("#finalText").value = raw.replace(/\r\n?/g, "\n").replace(/^\ufeff/, "");
+        state.finalTextDirty = true;
+        updateFinalTextMeta();
+        setFinalProgress("#finalTextStatus", `Fișier încărcat: ${file.name}. Apasă Salvează textul.`, "busy");
+      } catch {
+        toast("Nu pot citi fișierul text.", true);
+      } finally {
+        input.value = "";
+      }
+    });
+    $("#finalShowAll").addEventListener("change", () => populateFinalFontSelect($("#finalFont").value));
+    $("#finalFont").addEventListener("change", () => populateFinalFontSelect($("#finalFont").value));
+    ["#finalSize", "#finalCase"].forEach((selector) => {
+      $(selector).addEventListener("input", syncFinalStylePreview);
+      $(selector).addEventListener("change", syncFinalStylePreview);
+    });
+    wireColorPair("#finalColor", "#finalColorHex", syncFinalStylePreview);
+    wireColorPair("#finalHighlight", "#finalHighlightHex", syncFinalStylePreview);
+    $("#finalSubsBtn").addEventListener("click", generateFinalSubtitles);
+    $("#finalRenderBtn").addEventListener("click", renderFinal);
+    $("#finalResetBtn").addEventListener("click", resetFinal);
+    $$("#finalSteps .final-step").forEach((link) => {
+      link.addEventListener("click", () => {
+        if (link.classList.contains("is-disabled")) return;
+        setFinalStep(Number(link.dataset.finalStep));
       });
     });
 
@@ -881,6 +2160,13 @@
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         if (!$("#panelSource").classList.contains("hidden")) createProject();
         else if (!$("#panelPlan").classList.contains("hidden")) renderProject();
+        else if (
+          !$("#panelFinal").classList.contains("hidden") &&
+          state.final &&
+          document.activeElement?.tagName !== "TEXTAREA"
+        ) {
+          generateFinalSubtitles();
+        }
       }
     });
   };
@@ -892,6 +2178,11 @@
     state.api = saved !== null ? saved : sameOrigin ? "" : "http://127.0.0.1:8765";
     if (!sameOrigin) $("#apiInput").value = state.api;
     setMode("local");
+    finalSetSource("local");
+    refreshFinalUI(null);
+    updateFinalTextMeta();
+    setWorkflow("edit");
+    loadFonts();
     await connect({ quiet: true });
   };
 

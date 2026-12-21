@@ -14,12 +14,34 @@ from .beats import analyze_beats, print_beats
 from .config import load_config
 from .doctor import run_doctor
 from .errors import FramaFluxError
+from .final import (
+    build_final_subtitles,
+    build_transcription,
+    default_final_base,
+    derived_output_stem,
+    describe_final,
+    describe_transcription,
+    read_text_file,
+    safe_output_name,
+    suggest_output_label,
+)
+from .fonts import DEFAULT_FONT, list_fonts
 from .plan import build_plan, print_plan, validate_plan
 from .premiere import export_premiere
-from .render import render_plan
+from .render import (
+    default_final_output_path,
+    default_subtitles_path,
+    render_final_video,
+    render_plan,
+)
 from .report import export_report
 from .scan import print_scan, scan_folder, write_json
+from .subtitles import DEFAULT_STYLE, build_subtitles, describe_subtitles
+from .transcribe import DEFAULT_LANGUAGE, DEFAULT_MODEL, LANGUAGES, MODELS
 from .verify import print_verification, save_report, verify_video
+
+_FONT_SAMPLE = "Știu că în țară e Crăciun"
+_LANGUAGE_CHOICES = ("auto", *LANGUAGES)
 
 
 def _configure_stdio() -> None:
@@ -47,6 +69,123 @@ def _sub(
         help="Dezactivează culorile în terminal.",
     )
     return parser
+
+
+def _add_style_arguments(parser: argparse.ArgumentParser) -> None:
+    """Font, colors and karaoke options shared by transcribe/final."""
+    parser.add_argument(
+        "--font",
+        default=DEFAULT_STYLE["font"],
+        help=f"Fontul (familie instalată sau cale .ttf/.otf; implicit {DEFAULT_FONT}).",
+    )
+    parser.add_argument(
+        "--font-size",
+        type=int,
+        default=DEFAULT_STYLE["font_size"],
+        help=f"Dimensiunea fontului în pixeli (implicit {DEFAULT_STYLE['font_size']}).",
+    )
+    parser.add_argument(
+        "--bold",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Text îngroșat (implicit da).",
+    )
+    parser.add_argument("--italic", action="store_true", help="Text cursiv.")
+    parser.add_argument(
+        "--color", default=DEFAULT_STYLE["color"], help="Culoarea de bază (#RRGGBB, implicit alb)."
+    )
+    parser.add_argument(
+        "--highlight",
+        default=DEFAULT_STYLE["highlight"],
+        help="Culoarea cuvântului rostit (#RRGGBB, implicit auriul FramaFlux).",
+    )
+    parser.add_argument(
+        "--outline-color", default=DEFAULT_STYLE["outline_color"], help="Culoarea conturului (#RRGGBB)."
+    )
+    parser.add_argument("--outline", type=float, default=DEFAULT_STYLE["outline"], help="Grosimea conturului.")
+    parser.add_argument("--shadow", type=float, default=DEFAULT_STYLE["shadow"], help="Umbra (implicit 2).")
+    parser.add_argument(
+        "--position", choices=("bottom", "middle", "top"), default=DEFAULT_STYLE["position"], help="Poziția."
+    )
+    parser.add_argument(
+        "--margin-v", type=int, default=DEFAULT_STYLE["margin_v"], help="Distanța de marginea verticală."
+    )
+    parser.add_argument(
+        "--highlight-mode",
+        choices=("jump", "sweep", "active"),
+        default=DEFAULT_STYLE["highlight_mode"],
+        help="jump (karaoke clasic), sweep (umplere lină) sau active (doar cuvântul rostit).",
+    )
+    parser.add_argument("--uppercase", action="store_true", help="Text cu majuscule.")
+    parser.add_argument("--max-chars", type=int, default=DEFAULT_STYLE["max_chars"], help="Caractere pe rând.")
+    parser.add_argument("--max-words", type=int, default=DEFAULT_STYLE["max_words"], help="Cuvinte pe rând.")
+    parser.add_argument(
+        "--allow-missing-diacritics",
+        action="store_true",
+        help="Permite un font care nu are toate diacriticele românești.",
+    )
+
+
+def _style_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    style: dict[str, Any] = {
+        "font": args.font,
+        "font_size": args.font_size,
+        "italic": bool(args.italic),
+        "color": args.color,
+        "highlight": args.highlight,
+        "outline_color": args.outline_color,
+        "outline": args.outline,
+        "shadow": args.shadow,
+        "position": args.position,
+        "margin_v": args.margin_v,
+        "highlight_mode": args.highlight_mode,
+        "max_chars": args.max_chars,
+        "max_words": args.max_words,
+    }
+    if args.bold is not None:
+        style["bold"] = args.bold
+    if args.uppercase:
+        style["uppercase"] = True
+    return style
+
+
+def _add_whisper_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        choices=MODELS,
+        help=(
+            f"Modelul Whisper (implicit {DEFAULT_MODEL} — mai precis; small/base sunt mai rapide; "
+            "large-v3 foarte lent pe CPU)."
+        ),
+    )
+    parser.add_argument(
+        "--language",
+        default=DEFAULT_LANGUAGE,
+        choices=_LANGUAGE_CHOICES,
+        help="Limba (implicit ro; en, fr, de, es, it, pt... sau auto).",
+    )
+    parser.add_argument(
+        "--device",
+        choices=("auto", "cpu", "cuda"),
+        default="auto",
+        help="Dispozitivul de transcriere (implicit auto: CUDA dacă merge, altfel CPU).",
+    )
+    parser.add_argument("--no-vad", action="store_true", help="Dezactivează filtrarea vorbirii (VAD).")
+
+
+def _progress_printer() -> Any:
+    last_line = {"text": ""}
+
+    def _progress(stage: str, done: int, total: int, detail: str) -> None:
+        if stage not in ("transcribe", "export") or done < total:
+            return
+        line = f"  {brand.gold('✓')} [{done}/{total}] {brand.cream(detail)}"
+        if line != last_line["text"]:
+            last_line["text"] = line
+            brand.emit(line)
+
+    return _progress
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -114,6 +253,203 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-verify",
         action="store_true",
         help="Nu rula verificarea automată după randare.",
+    )
+    p_render.add_argument(
+        "--subtitles",
+        nargs="?",
+        const="auto",
+        metavar="ASS",
+        help=(
+            "Arde subtitrările ASS peste video. Fără cale folosește "
+            "output/<nume>_subtitrari.ass generat de `framaflux subtitles`."
+        ),
+    )
+
+    p_fonts = _sub(
+        commands,
+        "fonts",
+        "Listează fonturile instalate și acoperirea diacriticelor românești.",
+    )
+    p_fonts.add_argument("--all", action="store_true", help="Include și fonturile fără diacritice complete.")
+    p_fonts.add_argument("--search", help="Filtrează după numele familiei.")
+    p_fonts.add_argument("--refresh", action="store_true", help="Rescanează folderele de fonturi.")
+
+    p_subtitles = _sub(
+        commands,
+        "subtitles",
+        "Generează subtitrări (ASS karaoke + SRT) din vorbirea clipurilor sau a piesei.",
+    )
+    p_subtitles.add_argument("plan", help="Fișierul plan JSON generat de `framaflux plan`.")
+    p_subtitles.add_argument(
+        "--source",
+        choices=("clips", "music"),
+        default="clips",
+        help="De unde transcriu: vorbirea din clipuri (implicit) sau vorbirea din piesă.",
+    )
+    p_subtitles.add_argument(
+        "--font",
+        default=DEFAULT_STYLE["font"],
+        help=f"Fontul (familie instalată sau cale .ttf/.otf; implicit {DEFAULT_FONT}).",
+    )
+    p_subtitles.add_argument(
+        "--font-size",
+        type=int,
+        default=DEFAULT_STYLE["font_size"],
+        help=f"Dimensiunea fontului în pixeli la rezoluția planului (implicit {DEFAULT_STYLE['font_size']}).",
+    )
+    p_subtitles.add_argument(
+        "--bold",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Text îngroșat (implicit da).",
+    )
+    p_subtitles.add_argument("--italic", action="store_true", help="Text cursiv.")
+    p_subtitles.add_argument(
+        "--color",
+        default=DEFAULT_STYLE["color"],
+        help="Culoarea de bază a textului (#RRGGBB, implicit alb).",
+    )
+    p_subtitles.add_argument(
+        "--highlight",
+        default=DEFAULT_STYLE["highlight"],
+        help="Culoarea de evidențiere pentru cuvântul rostit (#RRGGBB, implicit auriul FramaFlux).",
+    )
+    p_subtitles.add_argument(
+        "--outline-color",
+        default=DEFAULT_STYLE["outline_color"],
+        help="Culoarea conturului (#RRGGBB, implicit negru).",
+    )
+    p_subtitles.add_argument(
+        "--outline", type=float, default=DEFAULT_STYLE["outline"], help="Grosimea conturului (implicit 4)."
+    )
+    p_subtitles.add_argument(
+        "--shadow", type=float, default=DEFAULT_STYLE["shadow"], help="Umbra (implicit 2)."
+    )
+    p_subtitles.add_argument(
+        "--position",
+        choices=("bottom", "middle", "top"),
+        default=DEFAULT_STYLE["position"],
+        help="Poziția pe verticală (implicit jos).",
+    )
+    p_subtitles.add_argument(
+        "--margin-v", type=int, default=DEFAULT_STYLE["margin_v"], help="Distanța de marginea verticală (implicit 90)."
+    )
+    p_subtitles.add_argument(
+        "--highlight-mode",
+        choices=("jump", "sweep", "active"),
+        default=DEFAULT_STYLE["highlight_mode"],
+        help=(
+            "Cum se schimbă culoarea: jump (clasic karaoke, cuvântul rămâne evidențiat), "
+            "sweep (umplere lină) sau active (doar cuvântul rostit, apoi revine)."
+        ),
+    )
+    p_subtitles.add_argument("--uppercase", action="store_true", help="Text cu majuscule.")
+    p_subtitles.add_argument(
+        "--max-chars", type=int, default=DEFAULT_STYLE["max_chars"], help="Caractere maxime pe rând (implicit 40)."
+    )
+    p_subtitles.add_argument(
+        "--max-words", type=int, default=DEFAULT_STYLE["max_words"], help="Cuvinte maxime pe rând (implicit 6)."
+    )
+    p_subtitles.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        choices=MODELS,
+        help=(
+            f"Modelul Whisper (implicit {DEFAULT_MODEL}; medium/large sunt mai precise "
+            "dar mai lente pe CPU)."
+        ),
+    )
+    p_subtitles.add_argument("--language", default="ro", help="Limba (implicit ro).")
+    p_subtitles.add_argument(
+        "--device",
+        choices=("auto", "cpu", "cuda"),
+        default="auto",
+        help="Dispozitivul de transcriere (implicit auto: CUDA dacă e disponibil, altfel CPU).",
+    )
+    p_subtitles.add_argument("--no-vad", action="store_true", help="Dezactivează filtrarea vorbirii (VAD).")
+    p_subtitles.add_argument(
+        "--allow-missing-diacritics",
+        action="store_true",
+        help="Permite un font care nu are toate diacriticele românești.",
+    )
+    p_subtitles.add_argument(
+        "-o",
+        "--out",
+        help="Baza fișierelor de ieșire (implicit output/<nume>_subtitrari.ass/.srt/.json).",
+    )
+
+    p_transcribe = _sub(
+        commands,
+        "transcribe",
+        "Transcrie local un video sau audio: draft .txt editabil + .ass/.srt/.json.",
+    )
+    p_transcribe.add_argument("media", help="Fișierul video sau audio de transcris.")
+    _add_whisper_arguments(p_transcribe)
+    _add_style_arguments(p_transcribe)
+    p_transcribe.add_argument(
+        "-o",
+        "--out",
+        help="Baza fișierelor (implicit lângă fișier: <nume>_transcriere.txt/.ass/.srt/.json).",
+    )
+
+    p_final = _sub(
+        commands,
+        "final",
+        "Subtitrări karaoke pe videoul final (text corectat opțional) și ardere în MP4 nou.",
+    )
+    p_final.add_argument("video", help="Videoul final editat (ex. colindatori-sc-96 final.mp4). Sursa rămâne neatinsă.")
+    p_final.add_argument(
+        "--text",
+        help=(
+            "Textul corectat (direct între ghilimele) sau calea unui fișier .txt/.md cu textul "
+            "exact care se aude în video. Fără el, folosesc transcrierea directă."
+        ),
+    )
+    p_final.add_argument(
+        "--text-file",
+        dest="text_file",
+        help="Fișierul .txt/.md cu textul corectat (UTF-8/UTF-16/cp1250).",
+    )
+    p_final.add_argument(
+        "--name",
+        help='Numele final, ex. "colindatori-sc-96 final" → iese "colindatori-sc-96 final_subtitrari.mp4" (+ .ass/.srt/.json).',
+    )
+    p_final.add_argument(
+        "-o",
+        "--out",
+        help="Baza fișierelor .ass/.srt/.json/.mp4 (implicit lângă video: <nume>_subtitrari.*).",
+    )
+    p_final.add_argument(
+        "--no-render", action="store_true", help="Doar fișierele .ass/.srt/.json, fără arderea MP4."
+    )
+    p_final.add_argument("--crf", type=int, default=18, help="Calitatea H.264 la ardere (implicit 18).")
+    p_final.add_argument(
+        "--preset",
+        default="medium",
+        choices=("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"),
+        help="Presetul x264 (implicit medium).",
+    )
+    _add_whisper_arguments(p_final)
+    _add_style_arguments(p_final)
+
+    p_burn = _sub(
+        commands,
+        "burn",
+        "Arde un fișier .ass existent într-un video, într-un MP4 nou (sursa rămâne neatinsă).",
+    )
+    p_burn.add_argument("video", help="Videoul pe care se arde subtitrarea.")
+    p_burn.add_argument("ass", help="Fișierul .ass/.ssa cu subtitrări karaoke.")
+    p_burn.add_argument("-o", "--out", help="MP4 de ieșire (implicit lângă video: <nume>_subtitrari.mp4).")
+    p_burn.add_argument(
+        "--name",
+        help='Numele de ieșire fără extensie, ex. "colindatori-sc-96 final" → "colindatori-sc-96 final_subtitrari.mp4".',
+    )
+    p_burn.add_argument("--crf", type=int, default=18, help="Calitatea H.264 (implicit 18).")
+    p_burn.add_argument(
+        "--preset",
+        default="medium",
+        choices=("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"),
+        help="Presetul x264 (implicit medium).",
     )
 
     p_verify = _sub(commands, "verify", "Verifică un MP4 cu ffprobe și măsoară volumul.")
@@ -254,21 +590,95 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_fonts(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    fonts = list_fonts(refresh=args.refresh)
+    query = (args.search or "").strip().casefold()
+    if query:
+        fonts = [f for f in fonts if query in f["family"].casefold()]
+    if not args.all:
+        fonts = [f for f in fonts if f["diacritics"] is not False]
+    if not fonts:
+        raise FramaFluxError(
+            "Nu am găsit niciun font pentru filtrele alese. Încearcă `framaflux fonts --all` "
+            "(sau adaugă fonturi .ttf/.otf în assets/fonts/)."
+        )
+    covered = sum(1 for f in fonts if f["diacritics"] is True)
+    unknown = sum(1 for f in fonts if f["diacritics"] is None)
+    brand.emit(
+        "  "
+        + brand.bright(f"fonts · {len(fonts)} familii")
+        + brand.muted(
+            f" · {covered} cu toate diacriticele românești ({_FONT_SAMPLE})"
+            + (f" · {unknown} fără verificare (lipsește fontTools)" if unknown else "")
+        )
+    )
+    brand.emit("  " + brand.deep("-" * 96))
+    brand.emit(
+        brand.muted(
+            f"  {'Font':<34} {'Diacritice':<10} {'Sursă':<8} Stiluri"
+        )
+    )
+    for item in fonts:
+        mark = (
+            brand.style("✓", brand.GOLD_BRIGHT)
+            if item["diacritics"] is True
+            else brand.warn("?")
+            if item["diacritics"] is None
+            else brand.error("—")
+        )
+        name = item["family"]
+        if len(name) > 33:
+            name = name[:30] + "..."
+        extra = " (implicit)" if item["family"].casefold() == DEFAULT_FONT.casefold() else ""
+        styles = ", ".join(item.get("styles") or [])
+        if len(styles) > 34:
+            styles = styles[:31] + "..."
+        source = str(item.get("source") or "system")
+        brand.emit(
+            f"  {brand.cream(f'{name:<34}')} {mark:<10} "
+            f"{brand.muted(f'{source:<8}')} {brand.muted(styles)}{brand.gold(extra)}"
+        )
+    brand.emit("  " + brand.deep("-" * 96))
+    brand.emit(
+        "  "
+        + brand.muted("Folosește un font: ")
+        + brand.gold('framaflux subtitles output/<nume>_plan.json --font "Georgia"')
+    )
+    if not args.all:
+        brand.emit(
+            "  "
+            + brand.muted("Doar fonturile cu diacritice complete; `--all` arată tot.")
+        )
+    brand.emit("  " + brand.muted("Fonturi proprii: pune fișierele .ttf/.otf în assets/fonts/."))
+    brand.emit()
+    return 0
+
+
 def _cmd_render(args: argparse.Namespace) -> int:
     brand.emit(brand.banner())
     plan = _read_json(args.plan, "Planul")
     validate_plan(plan)
     diag = plan["diagnostics"]
+    subtitles: Path | None = None
+    if args.subtitles:
+        subtitles = (
+            default_subtitles_path(plan) if args.subtitles == "auto" else Path(args.subtitles)
+        )
     brand.emit(
         "  "
         + brand.muted("Randez ")
         + brand.cream(f"{diag['segments']} segmente")
         + brand.muted(
             f" · {plan['project']['width']}x{plan['project']['height']} · "
-            f"{plan['project']['fps']} fps · {plan['timeline']['duration']:.2f}s ..."
+            f"{plan['project']['fps']} fps · {plan['timeline']['duration']:.2f}s"
+            + (" · cu subtitrări arse" if subtitles else "")
+            + " ..."
         )
     )
-    result = render_plan(plan, args.out)
+    if subtitles is not None:
+        brand.emit("  " + brand.muted("Subtitrări: ") + brand.gold(str(subtitles)))
+    result = render_plan(plan, args.out, subtitles=subtitles)
     brand.emit(
         "  "
         + brand.gold("✓")
@@ -328,6 +738,318 @@ def _cmd_report(args: argparse.Namespace) -> int:
     brand.emit(
         "  " + brand.muted("Următorul pas: ") + brand.gold(f'framaflux render "{args.plan}"')
     )
+    brand.emit()
+    return 0
+
+
+def _cmd_subtitles(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan = _read_json(args.plan, "Planul")
+    validate_plan(plan)
+    style: dict[str, Any] = {}
+    if args.font is not None:
+        style["font"] = args.font
+    if args.font_size is not None:
+        style["font_size"] = args.font_size
+    if args.bold is not None:
+        style["bold"] = args.bold
+    if args.italic:
+        style["italic"] = True
+    if args.color is not None:
+        style["color"] = args.color
+    if args.highlight is not None:
+        style["highlight"] = args.highlight
+    if args.outline_color is not None:
+        style["outline_color"] = args.outline_color
+    if args.outline is not None:
+        style["outline"] = args.outline
+    if args.shadow is not None:
+        style["shadow"] = args.shadow
+    if args.position is not None:
+        style["position"] = args.position
+    if args.margin_v is not None:
+        style["margin_v"] = args.margin_v
+    if args.highlight_mode is not None:
+        style["highlight_mode"] = args.highlight_mode
+    if args.uppercase:
+        style["uppercase"] = True
+    if args.max_chars is not None:
+        style["max_chars"] = args.max_chars
+    if args.max_words is not None:
+        style["max_words"] = args.max_words
+
+    source_text = "vorbirea din clipuri" if args.source == "clips" else "vorbirea din piesă"
+    brand.emit(
+        "  "
+        + brand.muted("› Transcriu ")
+        + brand.cream(source_text)
+        + brand.muted(
+            f" · Whisper {args.model} ({args.language}) · {args.device} · "
+            "prima rulare descarcă modelul și poate dura"
+        )
+    )
+    last_line = {"text": ""}
+
+    def _progress(stage: str, done: int, total: int, detail: str) -> None:
+        if stage != "transcribe" or done == 0:
+            return
+        line = f"  {brand.gold('✓')} [{done}/{total}] {brand.cream(detail)}"
+        if line != last_line["text"]:
+            last_line["text"] = line
+            brand.emit(line)
+
+    result = build_subtitles(
+        plan,
+        style=style,
+        source=args.source,
+        model=args.model,
+        language=args.language,
+        vad=not args.no_vad,
+        device=args.device,
+        out=args.out,
+        allow_missing_diacritics=args.allow_missing_diacritics,
+        progress=_progress,
+    )
+    paths = result["paths"]
+    stats = result["stats"]
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream("Subtitrări generate: ")
+        + brand.gold(paths["ass"])
+    )
+    brand.emit("  " + brand.muted(describe_subtitles(result)))
+    if stats.get("cached_clips"):
+        brand.emit(
+            "  "
+            + brand.muted(
+                f"{stats['cached_clips']}/{stats['clips_transcribed']} transcrieri din cache "
+                f"({stats['clips_with_speech']} cu vorbire)."
+            )
+        )
+    brand.emit(
+        "  "
+        + brand.muted("SRT: ")
+        + brand.cream(paths["srt"])
+        + brand.muted(" · JSON: ")
+        + brand.cream(paths["json"])
+    )
+    for warning in result.get("warnings", []):
+        brand.emit("  " + brand.warn("! " + warning))
+    brand.emit(
+        "  "
+        + brand.muted("Următorul pas: ")
+        + brand.gold(f'framaflux render "{args.plan}" --subtitles')
+    )
+    brand.emit()
+    return 0
+
+
+def _cmd_transcribe(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    source = Path(args.media)
+    if not source.is_file():
+        raise FramaFluxError(f"Fișierul de transcris nu există: {source}")
+    brand.emit(
+        "  "
+        + brand.muted("› Transcriu local ")
+        + brand.cream(source.name)
+        + brand.muted(
+            f" · Whisper {args.model} ({args.language}) · {args.device} · "
+            "prima rulare descarcă modelul și poate dura"
+        )
+    )
+    result = build_transcription(
+        source,
+        style=_style_from_args(args),
+        model=args.model,
+        language=args.language,
+        vad=not args.no_vad,
+        device=args.device,
+        out=args.out,
+        allow_missing_diacritics=args.allow_missing_diacritics,
+        progress=_progress_printer(),
+    )
+    paths = result["paths"]
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream("Draft text editabil: ")
+        + brand.gold(paths["txt"])
+    )
+    brand.emit("  " + brand.muted(describe_transcription(result)))
+    brand.emit(
+        "  "
+        + brand.muted("Karaoke ASS: ")
+        + brand.cream(paths["ass"])
+        + brand.muted(" · SRT: ")
+        + brand.cream(paths["srt"])
+        + brand.muted(" · JSON: ")
+        + brand.cream(paths["json"])
+    )
+    for warning in result.get("warnings", []):
+        brand.emit("  " + brand.warn("! " + warning))
+    brand.emit(
+        "  "
+        + brand.muted("Următorul pas: corectează textul în orice editor, apoi ")
+        + brand.gold(f'framaflux final "{source}" --text "{paths["txt"]}"')
+    )
+    brand.emit()
+    return 0
+
+
+def _script_from_cli(value: str | None, text_file: str | None) -> tuple[str, str]:
+    """Return (script, label) from ``--text-file`` or ``--text`` (path or literal)."""
+    if text_file:
+        path = Path(text_file)
+        return read_text_file(path), path.name
+    raw = str(value or "").strip()
+    if not raw:
+        return "", ""
+    candidate = Path(raw)
+    if candidate.is_file():
+        return read_text_file(candidate), candidate.name
+    suffix = candidate.suffix.casefold()
+    looks_like_path = suffix in {".txt", ".md", ".text"} or (
+        ("/" in raw or "\\" in raw) and " " not in raw and "\n" not in raw
+    )
+    if looks_like_path and "\n" not in raw:
+        raise FramaFluxError(f"Fișierul text nu există: {candidate}")
+    return raw, "text lipit direct"
+
+
+def _cmd_final(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    source = Path(args.video)
+    if not source.is_file():
+        raise FramaFluxError(f"Videoul final nu există: {source}")
+    script, text_label = _script_from_cli(args.text, args.text_file)
+    label = safe_output_name(args.name, source.stem) if args.name else suggest_output_label(source)
+    if args.out and Path(args.out).is_dir():
+        base = Path(args.out) / derived_output_stem(label)
+    else:
+        base = default_final_base(source, out=args.out, name=label)
+    if script:
+        brand.emit(
+            "  "
+            + brand.muted("› Aliniez textul corectat (")
+            + brand.cream(text_label)
+            + brand.muted(") pe vorbirea din ")
+            + brand.cream(source.name)
+            + brand.muted(f" · Whisper {args.model} ({args.language}) · {args.device}")
+        )
+    else:
+        brand.emit(
+            "  "
+            + brand.muted("› Transcriu direct ")
+            + brand.cream(source.name)
+            + brand.muted(
+                f" · Whisper {args.model} ({args.language}) · {args.device} · "
+                "fără text atașat; pentru text corectat folosește --text"
+            )
+        )
+    brand.emit("  " + brand.muted(f"  Ieșire derivată: {Path(f'{base}.mp4').name} (sursa rămâne neatinsă)"))
+    result = build_final_subtitles(
+        source,
+        text=script or None,
+        style=_style_from_args(args),
+        model=args.model,
+        language=args.language,
+        vad=not args.no_vad,
+        device=args.device,
+        out=base,
+        name=label,
+        allow_missing_diacritics=args.allow_missing_diacritics,
+        progress=_progress_printer(),
+    )
+    paths = result["paths"]
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream("Subtitrări generate: ")
+        + brand.gold(paths["ass"])
+    )
+    brand.emit("  " + brand.muted(describe_final(result)))
+    brand.emit(
+        "  "
+        + brand.muted("SRT: ")
+        + brand.cream(paths["srt"])
+        + brand.muted(" · JSON: ")
+        + brand.cream(paths["json"])
+    )
+    for warning in result.get("warnings", []):
+        brand.emit("  " + brand.warn("! " + warning))
+    if not result["cues"]:
+        raise FramaFluxError(
+            "Nu am găsit vorbire de subtitrat în videoul final; fișierele au rămas goale. "
+            "Încearcă alt model Whisper sau dezactivează filtrarea VAD (--no-vad)."
+        )
+    if args.no_render:
+        brand.emit(
+            "  "
+            + brand.muted("Pentru ardere: ")
+            + brand.gold(f'framaflux burn "{source}" "{paths["ass"]}" --name "{label}"')
+        )
+        brand.emit()
+        return 0
+    output = Path(f"{base}.mp4")
+    brand.emit("  " + brand.muted("› Ard subtitrările într-un MP4 nou (sursa rămâne neatinsă)..."))
+    rendered = render_final_video(
+        source,
+        paths["ass"],
+        out_path=output,
+        crf=args.crf,
+        preset=args.preset,
+    )
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream(f"Video final cu subtitrări: {rendered['output']}")
+        + brand.muted(
+            f" · {rendered['size_bytes'] / (1024 * 1024):.1f} MB · "
+            f"{rendered['elapsed_seconds']:.1f}s"
+        )
+    )
+    brand.emit("  " + brand.muted("Sursa intactă: ") + brand.cream(str(source)))
+    brand.emit()
+    return 0
+
+
+def _cmd_burn(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    source = Path(args.video)
+    ass_path = Path(args.ass)
+    output = default_final_output_path(source, args.out, args.name)
+    brand.emit(
+        "  "
+        + brand.muted("› Ard ")
+        + brand.cream(ass_path.name)
+        + brand.muted(" în ")
+        + brand.cream(source.name)
+        + brand.muted(f" -> {output.name} (sursa rămâne neatinsă)")
+    )
+    rendered = render_final_video(
+        source,
+        ass_path,
+        out_path=output,
+        crf=args.crf,
+        preset=args.preset,
+    )
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream(f"Video cu subtitrări: {rendered['output']}")
+        + brand.muted(
+            f" · {rendered['size_bytes'] / (1024 * 1024):.1f} MB · "
+            f"{rendered['elapsed_seconds']:.1f}s"
+        )
+    )
+    brand.emit("  " + brand.muted("Sursa intactă: ") + brand.cream(str(source)))
     brand.emit()
     return 0
 
@@ -414,6 +1136,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "report":
             return _cmd_report(args)
+
+        if args.command == "fonts":
+            return _cmd_fonts(args)
+
+        if args.command == "subtitles":
+            return _cmd_subtitles(args)
+
+        if args.command == "transcribe":
+            return _cmd_transcribe(args)
+
+        if args.command == "final":
+            return _cmd_final(args)
+
+        if args.command == "burn":
+            return _cmd_burn(args)
 
         if args.command == "export-premiere":
             return _cmd_export_premiere(args)

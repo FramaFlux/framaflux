@@ -10,6 +10,7 @@ without changing the interface.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import webbrowser
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,11 +34,24 @@ from .. import __version__
 from ..beats import analyze_beats
 from ..config import DEFAULT_CONFIG, load_config
 from ..errors import FramaFluxError
+from ..final import (
+    build_final_subtitles,
+    build_transcription,
+    output_names,
+    safe_output_name,
+    suggest_output_label,
+)
+from ..fonts import DEFAULT_FONT, list_fonts
 from ..plan import build_plan, slugify
 from ..premiere import build_fcp7_xml
-from ..render import render_plan
+from ..render import render_final_video, render_plan
 from ..report import build_plan_report
-from ..scan import VIDEO_EXTENSIONS, scan_folder, write_json
+from ..scan import VIDEO_EXTENSIONS, probe_clip, scan_folder, write_json
+from ..subtitles import DEFAULT_STYLE as DEFAULT_SUBTITLE_STYLE
+from ..subtitles import build_subtitles, prepare_style
+from ..transcribe import DEFAULT_LANGUAGE as DEFAULT_TRANSCRIBE_LANGUAGE
+from ..transcribe import DEFAULT_MODEL as DEFAULT_TRANSCRIBE_MODEL
+from ..transcribe import LANGUAGES, MODELS, normalize_language
 from ..verify import verify_video
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aiff", ".aif", ".wma"}
@@ -49,6 +64,13 @@ STATUS_READY = "ready"
 STATUS_RENDERING = "rendering"
 STATUS_DONE = "done"
 STATUS_ERROR = "error"
+SUBTITLE_PREVIEW_CUES = 60
+FINAL_PREVIEW_CUES = 60
+FINAL_MODELS = MODELS
+FINAL_STYLE_DEFAULT_MODEL = DEFAULT_TRANSCRIBE_MODEL
+RENDER_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower")
+SUBTITLE_SUFFIX = {"ass": ".ass", "srt": ".srt", "json": ".json"}
+DRAFT_SUFFIX = {"txt": ".txt", "ass": ".ass", "srt": ".srt", "json": ".json"}
 
 
 def _now() -> str:
@@ -188,6 +210,58 @@ class ReplanRequest(BaseModel):
     settings: PlanSettings
 
 
+class SubtitleRequest(BaseModel):
+    """Subtitle style and transcription choices sent from the Studio."""
+
+    style: dict[str, Any] = Field(default_factory=dict)
+    source: Literal["clips", "music"] = "clips"
+    model: Literal["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"] = "medium"
+    language: str = Field(default="ro", max_length=12)
+    vad: bool = True
+    allow_missing_diacritics: bool = False
+
+
+class RenderRequest(BaseModel):
+    burn_subtitles: bool = True
+
+
+class FinalProjectRequest(BaseModel):
+    """Create a final-video (no timeline) project from a local path or upload."""
+
+    video: str | None = Field(default=None, max_length=2048)
+    upload_id: str | None = Field(default=None, max_length=80)
+    name: str | None = Field(default=None, max_length=120)
+
+
+class FinalTextRequest(BaseModel):
+    text: str | None = Field(default=None, max_length=200_000)
+    name: str | None = Field(default=None, max_length=120)
+
+
+class FinalTranscribeRequest(BaseModel):
+    model: Literal["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"] = "medium"
+    language: str = Field(default="ro", max_length=12)
+    vad: bool = True
+    device: Literal["auto", "cpu", "cuda"] = "auto"
+
+
+class FinalSubtitlesRequest(BaseModel):
+    text: str | None = Field(default=None, max_length=200_000)
+    style: dict[str, Any] = Field(default_factory=dict)
+    model: Literal["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"] = "medium"
+    language: str = Field(default="ro", max_length=12)
+    vad: bool = True
+    device: Literal["auto", "cpu", "cuda"] = "auto"
+    allow_missing_diacritics: bool = False
+
+
+class FinalRenderRequest(BaseModel):
+    crf: int = Field(default=18, ge=0, le=51)
+    preset: Literal[
+        "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"
+    ] = "medium"
+
+
 class ProjectStore:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -259,6 +333,7 @@ class ProjectStore:
             "beats": None,
             "plan": None,
             "result": None,
+            "subtitles": None,
         }
         self.write(project)
         return project
@@ -275,6 +350,127 @@ class ProjectStore:
                 project["error"] = "Randarea a fost întreruptă de repornirea motorului."
                 project["progress"] = None
                 self.write(project)
+
+
+class FinalStore:
+    """Storage for final-video (BT) projects, independent of timeline projects."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.projects = root / "final" / "projects"
+        self.uploads = root / "final" / "uploads"
+        self.cache = root / ".whisper"
+        self.projects.mkdir(parents=True, exist_ok=True)
+        self.uploads.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+
+    def project_dir(self, project_id: str) -> Path:
+        if not PROJECT_ID_RE.fullmatch(project_id):
+            raise HTTPException(status_code=404, detail="Proiectul final nu există.")
+        return self.projects / project_id
+
+    def read(self, project_id: str) -> dict[str, Any]:
+        path = self.project_dir(project_id) / "final.json"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Proiectul final nu există.")
+        with self._lock:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=500, detail=f"Proiect final corupt: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=500, detail="Proiect final corupt.")
+        return payload
+
+    def write(self, project: dict[str, Any]) -> None:
+        with self._lock:
+            project["updated_at"] = _now()
+            folder = self.project_dir(str(project["id"]))
+            folder.mkdir(parents=True, exist_ok=True)
+            write_json(folder / "final.json", project)
+
+    def update(self, project_id: str, mutate: Any) -> dict[str, Any]:
+        with self._lock:
+            project = self.read(project_id)
+            replaced = mutate(project)
+            if isinstance(replaced, dict):
+                project = replaced
+            self.write(project)
+            return project
+
+    def list(self) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for path in self.projects.glob("*/final.json"):
+            try:
+                project = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(project, dict):
+                continue
+            video = project.get("video") or {}
+            items.append(
+                {
+                    "id": project.get("id"),
+                    "kind": "final",
+                    "name": project.get("name") or video.get("file") or "Video final",
+                    "status": project.get("status"),
+                    "created_at": project.get("created_at"),
+                    "duration": video.get("duration"),
+                    "width": video.get("width"),
+                    "height": video.get("height"),
+                    "source_mode": project.get("source_mode"),
+                    "has_subtitles": bool((project.get("subtitles") or {}).get("stats")),
+                    "has_video": bool(((project.get("render") or {}).get("result") or {}).get("output")),
+                }
+            )
+        items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        return items[:30]
+
+    def recover_stale(self) -> None:
+        """Jobs cannot survive a server restart; surface that clearly."""
+        labels = {
+            "transcript": "Transcrierea",
+            "subtitles": "Generarea subtitrărilor",
+            "render": "Randarea finală",
+        }
+        for path in self.projects.glob("*/final.json"):
+            try:
+                project = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(project, dict):
+                continue
+            changed = False
+            for key, label in labels.items():
+                state = project.get(key)
+                if isinstance(state, dict) and state.get("status") == "running":
+                    state.update(
+                        {
+                            "status": "error",
+                            "progress": None,
+                            "error": f"{label} a fost întreruptă de repornirea motorului.",
+                            "updated_at": _now(),
+                        }
+                    )
+                    changed = True
+            if changed:
+                project["status"] = "error"
+                project["progress"] = None
+                self.write(project)
+
+    def upload_meta(self, upload_id: str) -> dict[str, Any]:
+        if not UPLOAD_ID_RE.fullmatch(upload_id):
+            raise HTTPException(status_code=404, detail="Uploadul nu există.")
+        path = self.uploads / upload_id / "meta.json"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Uploadul nu există.")
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail=f"Upload corupt: {exc}") from exc
+        if not isinstance(meta, dict):
+            raise HTTPException(status_code=500, detail="Upload corupt.")
+        return meta
 
 
 def _config_from_settings(settings: PlanSettings) -> dict[str, Any]:
@@ -342,7 +538,341 @@ def _public_project(project: dict[str, Any]) -> dict[str, Any]:
         view["plan_url"] = f"/api/projects/{project_id}/plan"
         view["report_url"] = f"/api/projects/{project_id}/report.md"
         view["premiere_url"] = f"/api/projects/{project_id}/premiere.xml"
+    subtitles = project.get("subtitles")
+    if isinstance(subtitles, dict) and subtitles.get("status") == "done":
+        view["subtitles"] = {
+            **subtitles,
+            "ass_url": f"/api/projects/{project_id}/subtitles.ass",
+            "srt_url": f"/api/projects/{project_id}/subtitles.srt",
+            "json_url": f"/api/projects/{project_id}/subtitles.json",
+        }
     return view
+
+
+FINAL_JOB_LABELS = (
+    ("transcript", "Transcrierea"),
+    ("subtitles", "Generarea subtitrărilor"),
+    ("render", "Randarea finală"),
+)
+
+
+def _attachment_headers(filename: str) -> dict[str, str]:
+    ascii_name = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode("ascii")
+    ascii_name = re.sub(r"[^A-Za-z0-9._ -]+", "_", ascii_name).strip(" .") or "download"
+    return {
+        "Content-Disposition": (
+            f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
+        )
+    }
+
+
+def _final_running(project: dict[str, Any]) -> list[str]:
+    running: list[str] = []
+    for key, label in FINAL_JOB_LABELS:
+        state = project.get(key)
+        if isinstance(state, dict) and state.get("status") == "running":
+            running.append(label)
+    return running
+
+
+def _final_not_busy(project: dict[str, Any]) -> None:
+    running = _final_running(project)
+    if running:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{running[0]} este în curs. Așteaptă finalizarea înainte de altă acțiune.",
+        )
+
+
+def _normalize_final_text(text: str | None) -> str:
+    return str(text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+
+
+def _set_job_field(project: dict[str, Any], key: str, **values: Any) -> dict[str, Any]:
+    state = project.get(key)
+    if not isinstance(state, dict):
+        state = {}
+    state.update(values)
+    state["updated_at"] = _now()
+    project[key] = state
+    return project
+
+
+def _mark_final_job_error(
+    final_store: FinalStore, project_id: str, key: str, message: str
+) -> None:
+    def mark(project: dict[str, Any]) -> dict[str, Any]:
+        _set_job_field(
+            project,
+            key,
+            status="error",
+            progress=None,
+            error=message,
+            updated_at=_now(),
+        )
+        project["status"] = "error" if key == "render" else "ready"
+        return project
+
+    try:
+        final_store.update(project_id, mark)
+    except Exception:  # noqa: BLE001, S110 - never let bookkeeping kill the job thread
+        pass
+
+
+def _final_public(project: dict[str, Any]) -> dict[str, Any]:
+    """Add browser-facing URLs to a final-video project."""
+    view = dict(project)
+    project_id = project["id"]
+    outputs = project.get("outputs") or {}
+    view["source_url"] = f"/api/final/projects/{project_id}/source"
+    view["text_url"] = f"/api/final/projects/{project_id}/text.txt"
+    view["text_filename"] = f"{outputs.get('label') or 'final'}.txt"
+    transcript = project.get("transcript")
+    if isinstance(transcript, dict) and transcript.get("status") == "done":
+        view["transcript"] = {
+            **transcript,
+            "txt_url": f"/api/final/projects/{project_id}/draft.txt",
+            "srt_url": f"/api/final/projects/{project_id}/draft.srt",
+            "ass_url": f"/api/final/projects/{project_id}/draft.ass",
+            "json_url": f"/api/final/projects/{project_id}/draft.json",
+        }
+    subtitles = project.get("subtitles")
+    if isinstance(subtitles, dict) and subtitles.get("status") == "done":
+        view["subtitles"] = {
+            **subtitles,
+            "ass_url": f"/api/final/projects/{project_id}/subtitles.ass",
+            "srt_url": f"/api/final/projects/{project_id}/subtitles.srt",
+            "json_url": f"/api/final/projects/{project_id}/subtitles.json",
+        }
+    render = project.get("render")
+    if (
+        isinstance(render, dict)
+        and render.get("status") == "done"
+        and (render.get("result") or {}).get("output")
+    ):
+        view["video_url"] = f"/api/final/projects/{project_id}/video"
+        view["download_url"] = f"/api/final/projects/{project_id}/download"
+    return view
+
+
+def _final_transcribe_job(
+    final_store: FinalStore, project_id: str, request: FinalTranscribeRequest
+) -> None:
+    try:
+        project = final_store.read(project_id)
+        video_path = Path(project["video"]["path"])
+        lang = normalize_language(request.language)
+        out_base = final_store.project_dir(project_id) / "transcriere"
+
+        def on_progress(stage: str, done: int, total: int, detail: str) -> None:
+            try:
+                if stage == "export":
+                    text = "Scriu draftul text și fișierele SRT/ASS/JSON..."
+                elif stage == "transcribe":
+                    text = (
+                        f"Transcriu local cu Whisper: {detail}"
+                        if done < total
+                        else "Finalizez transcrierea..."
+                    )
+                else:
+                    text = detail
+                final_store.update(
+                    project_id, lambda p: _set_job_field(p, "transcript", progress=text)
+                )
+            except Exception:  # noqa: BLE001, S110 - progress is best-effort
+                pass
+
+        result = build_transcription(
+            video_path,
+            model=request.model,
+            language=lang or "auto",
+            vad=request.vad,
+            device=request.device,
+            cache_dir=final_store.cache,
+            out=out_base,
+            progress=on_progress,
+        )
+
+        def finish(project_state: dict[str, Any]) -> dict[str, Any]:
+            old_state = project_state.get("transcript") or {}
+            old_draft = str(old_state.get("text") or "").strip()
+            current_text = str(project_state.get("text") or "").strip()
+            draft = str(result.get("text") or "")
+            overwrite = (not current_text) or (current_text == old_draft)
+            warnings = list(result.get("warnings") or [])
+            if overwrite:
+                changed = (project_state.get("text") or "") != draft
+                project_state["text"] = draft
+                project_state["text_source"] = "draft" if draft.strip() else "none"
+                if changed:
+                    for key in ("subtitles", "render"):
+                        if (project_state.get(key) or {}).get("status") == "done":
+                            project_state[key]["stale"] = True
+            elif draft.strip():
+                warnings.append(
+                    "Draftul nou nu a suprascris textul editat în casetă; "
+                    "descarcă draftul .txt dacă vrei să revii la el."
+                )
+            project_state["transcript"] = {
+                "status": "done",
+                "progress": None,
+                "error": None,
+                "settings": request.model_dump(),
+                "stats": result["stats"],
+                "warnings": warnings,
+                "cues": list(result["cues"])[:FINAL_PREVIEW_CUES],
+                "cues_total": len(result["cues"]),
+                "text": draft,
+                "updated_at": _now(),
+            }
+            project_state["status"] = "ready"
+            return project_state
+
+        final_store.update(project_id, finish)
+    except FramaFluxError as exc:
+        _mark_final_job_error(final_store, project_id, "transcript", str(exc))
+    except Exception as exc:  # noqa: BLE001 - background jobs must report, never crash
+        _mark_final_job_error(final_store, project_id, "transcript", f"Eroare neașteptată: {exc}")
+
+
+def _final_subtitles_job(
+    final_store: FinalStore,
+    project_id: str,
+    request: FinalSubtitlesRequest,
+    lang: str,
+    text_value: str,
+) -> None:
+    try:
+        project = final_store.read(project_id)
+        video_path = Path(project["video"]["path"])
+        out_dir = final_store.project_dir(project_id)
+        base = out_dir / "subtitrari"
+        label = str(project.get("name") or suggest_output_label(video_path))
+
+        def on_progress(stage: str, done: int, total: int, detail: str) -> None:
+            try:
+                if stage == "export":
+                    text = "Scriu fișierele .ass/.srt/.json..."
+                elif stage == "transcribe":
+                    text = (
+                        "Transcriu / aliniez textul pe vorbirea din video..."
+                        if done == 0
+                        else "Aplic stilul și construiesc captions..."
+                    )
+                else:
+                    text = detail
+                final_store.update(
+                    project_id, lambda p: _set_job_field(p, "subtitles", progress=text)
+                )
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        result = build_final_subtitles(
+            video_path,
+            text=text_value.strip() or None,
+            style=request.style,
+            model=request.model,
+            language=lang or "auto",
+            vad=request.vad,
+            device=request.device,
+            cache_dir=final_store.cache,
+            out=base,
+            name=label,
+            allow_missing_diacritics=request.allow_missing_diacritics,
+            progress=on_progress,
+        )
+
+        def finish(project_state: dict[str, Any]) -> dict[str, Any]:
+            old_output = ((project_state.get("render") or {}).get("result") or {}).get("output")
+            candidates = [out_dir / "final_subtitrari.mp4"]
+            if old_output:
+                candidates.append(Path(old_output))
+            for candidate in candidates:
+                try:
+                    if (
+                        candidate.is_file()
+                        and candidate.resolve().parent == out_dir.resolve()
+                    ):
+                        candidate.unlink()
+                except OSError:
+                    pass
+            project_state["render"] = None
+            project_state["text"] = text_value
+            project_state["text_source"] = "manual" if text_value.strip() else "none"
+            project_state["subtitles"] = {
+                "status": "done",
+                "progress": None,
+                "error": None,
+                "style": result["style"],
+                "settings": request.model_dump(exclude={"text", "style"}),
+                "stats": result["stats"],
+                "warnings": list(result.get("warnings") or []),
+                "cues": list(result["cues"])[:FINAL_PREVIEW_CUES],
+                "cues_total": len(result["cues"]),
+                "alignment": result.get("alignment"),
+                "text": result.get("text") or "",
+                "stale": False,
+                "updated_at": _now(),
+            }
+            project_state["status"] = "ready"
+            return project_state
+
+        final_store.update(project_id, finish)
+    except FramaFluxError as exc:
+        _mark_final_job_error(final_store, project_id, "subtitles", str(exc))
+    except Exception as exc:  # noqa: BLE001
+        _mark_final_job_error(final_store, project_id, "subtitles", f"Eroare neașteptată: {exc}")
+
+
+def _final_render_job(
+    final_store: FinalStore, project_id: str, request: FinalRenderRequest
+) -> None:
+    out_dir = final_store.project_dir(project_id)
+    output = out_dir / "final_subtitrari.mp4"
+    ass_path = out_dir / "subtitrari.ass"
+    try:
+        project = final_store.read(project_id)
+        video_path = Path(project["video"]["path"])
+        final_store.update(
+            project_id,
+            lambda p: _set_job_field(
+                p, "render", progress="Ard subtitrările în video nou cu FFmpeg..."
+            ),
+        )
+        rendered = render_final_video(
+            video_path,
+            ass_path,
+            out_path=output,
+            crf=request.crf,
+            preset=request.preset,
+        )
+        measured = probe_clip(output)
+        result = {
+            **rendered,
+            "duration": measured["duration"],
+            "width": measured["width"],
+            "height": measured["height"],
+            "fps": measured["fps"],
+            "has_audio": measured.get("has_audio", False),
+        }
+
+        def finish(project_state: dict[str, Any]) -> dict[str, Any]:
+            project_state["render"] = {
+                "status": "done",
+                "progress": None,
+                "error": None,
+                "result": result,
+                "stale": False,
+                "updated_at": _now(),
+            }
+            project_state["status"] = "done"
+            return project_state
+
+        final_store.update(project_id, finish)
+    except FramaFluxError as exc:
+        _mark_final_job_error(final_store, project_id, "render", str(exc))
+    except Exception as exc:  # noqa: BLE001
+        _mark_final_job_error(final_store, project_id, "render", f"Eroare neașteptată: {exc}")
 
 
 def create_app(
@@ -352,6 +882,8 @@ def create_app(
     root = Path(data_dir or os.environ.get("FRAMAFLUX_STUDIO_DATA", "studio_data")).resolve()
     store = ProjectStore(root)
     store.recover_stale()
+    final_store = FinalStore(root)
+    final_store.recover_stale()
     studio_mode = mode or os.environ.get("FRAMAFLUX_STUDIO_MODE", "local")
     if studio_mode not in ("local", "cloud"):
         studio_mode = "local"
@@ -362,6 +894,7 @@ def create_app(
         description="Local-first beat-synced video editing. Black is the stage. Gold is the light.",
     )
     app.state.store = store
+    app.state.final_store = final_store
     app.state.mode = studio_mode
 
     app.add_middleware(
@@ -379,6 +912,7 @@ def create_app(
             "version": __version__,
             "mode": studio_mode,
             "ffmpeg": shutil.which("ffmpeg") is not None,
+            "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
             "max_upload_mb": MAX_UPLOAD_MB,
         }
 
@@ -395,6 +929,43 @@ def create_app(
                 {"id": "16x9-720", "label": "16:9 · 720p", "width": 1280, "height": 720, "fps": 30},
                 {"id": "9x16-1080", "label": "9:16 · 1080p", "width": 1080, "height": 1920, "fps": 30},
             ],
+            "final": {
+                "models": list(FINAL_MODELS),
+                "default_model": FINAL_STYLE_DEFAULT_MODEL,
+                "languages": [
+                    {"code": code, "label": label} for code, label in LANGUAGES.items()
+                ],
+                "default_language": DEFAULT_TRANSCRIBE_LANGUAGE,
+                "preview_cues": FINAL_PREVIEW_CUES,
+            },
+        }
+
+    @app.get("/api/fonts")
+    def font_catalog() -> dict[str, Any]:
+        """Installed font families with their Romanian diacritics coverage."""
+        items = list_fonts()
+        catalog = [
+            {
+                "family": item["family"],
+                "diacritics": item.get("diacritics"),
+                "styles": list(item.get("styles") or []),
+                "source": item.get("source") or "system",
+            }
+            for item in items
+        ]
+        default = next(
+            (
+                f["family"]
+                for f in catalog
+                if f["family"].casefold() == DEFAULT_FONT.casefold()
+            ),
+            next((f["family"] for f in catalog if f["diacritics"] is True), DEFAULT_FONT),
+        )
+        return {
+            "fonts": catalog,
+            "default": default,
+            "sample": "Știu că în țară e Crăciun",
+            "style": DEFAULT_SUBTITLE_STYLE,
         }
 
     @app.get("/api/projects")
@@ -549,6 +1120,12 @@ def create_app(
         project = store.read(project_id)
         if project.get("status") == STATUS_RENDERING:
             raise HTTPException(status_code=409, detail="Randarea este în curs.")
+        current_subtitles = project.get("subtitles") or {}
+        if current_subtitles.get("status") == "running":
+            raise HTTPException(
+                status_code=409,
+                detail="Subtitrările se generează încă. Așteaptă finalizarea înainte de a regenera planul.",
+            )
         source = project.get("source") or {}
         folder = Path(source.get("folder") or "")
         music = Path(source.get("music") or "")
@@ -564,21 +1141,185 @@ def create_app(
             project["error"] = str(exc)
             store.write(project)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # A new plan invalidates the previous render.
-        for name in ("output.mp4", "verify.json"):
+        # A new plan invalidates the previous render and its subtitles.
+        project["subtitles"] = None
+        for name in (
+            "output.mp4",
+            "verify.json",
+            "subtitles.ass",
+            "subtitles.srt",
+            "subtitles.json",
+        ):
             stale = store.project_dir(project_id) / name
             if stale.exists():
                 stale.unlink()
         store.write(project)
         return _public_project(project)
 
-    def _render_job(project_id: str) -> None:
+    def _write_subtitles_state(project_id: str, state: dict[str, Any]) -> None:
+        current = store.read(project_id)
+        current["subtitles"] = state
+        store.write(current)
+
+    def _subtitles_job(project_id: str, request: SubtitleRequest) -> None:
+        state: dict[str, Any] = {
+            "status": "running",
+            "progress": "Pregătesc transcrierea...",
+            "error": None,
+            "style": request.style,
+            "settings": request.model_dump(),
+            "stats": None,
+            "warnings": [],
+            "cues": [],
+            "cues_total": 0,
+            "updated_at": _now(),
+        }
         try:
             project = store.read(project_id)
-            project["progress"] = "Randare video cu FFmpeg..."
+            plan = project["plan"]
+            base = store.project_dir(project_id) / "subtitles"
+
+            def on_progress(stage: str, done: int, total: int, detail: str) -> None:
+                if stage == "transcribe":
+                    text = (
+                        f"Transcriu vorbirea {done}/{total}: {detail}"
+                        if total > 1
+                        else f"Transcriu {detail}..."
+                    )
+                elif stage == "export":
+                    text = "Scriu fișierele ASS/SRT..."
+                else:
+                    text = detail
+                state["progress"] = text
+                _write_subtitles_state(project_id, dict(state))
+
+            result = build_subtitles(
+                plan,
+                style=request.style,
+                source=request.source,
+                model=request.model,
+                language=request.language,
+                vad=request.vad,
+                out=base,
+                cache_dir=store.root / ".whisper",
+                allow_missing_diacritics=request.allow_missing_diacritics,
+                progress=on_progress,
+            )
+            cues = list(result["cues"])
+            state.update(
+                {
+                    "status": "done",
+                    "progress": None,
+                    "error": None,
+                    "style": result["style"],
+                    "stats": result["stats"],
+                    "warnings": list(result.get("warnings") or []),
+                    "cues": cues[:SUBTITLE_PREVIEW_CUES],
+                    "cues_total": len(cues),
+                    "updated_at": _now(),
+                }
+            )
+        except FramaFluxError as exc:
+            state.update(
+                {"status": "error", "progress": None, "error": str(exc), "updated_at": _now()}
+            )
+        except Exception as exc:  # noqa: BLE001 - a background job must report, not crash silently
+            state.update(
+                {
+                    "status": "error",
+                    "progress": None,
+                    "error": f"Eroare neașteptată: {exc}",
+                    "updated_at": _now(),
+                }
+            )
+        try:
+            _write_subtitles_state(project_id, state)
+        except Exception:  # noqa: BLE001, S110 - never let bookkeeping kill the job thread
+            pass
+
+    @app.post("/api/projects/{project_id}/subtitles")
+    def generate_subtitles(project_id: str, payload: SubtitleRequest) -> dict[str, Any]:
+        project = store.read(project_id)
+        if not project.get("plan"):
+            raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        if project.get("status") == STATUS_RENDERING:
+            raise HTTPException(
+                status_code=409,
+                detail="Randarea este în curs. Așteaptă finalizarea ei înainte de subtitrări.",
+            )
+        current = project.get("subtitles") or {}
+        if current.get("status") == "running":
+            raise HTTPException(status_code=409, detail="Subtitrările se generează deja.")
+        try:
+            style = prepare_style(
+                payload.style,
+                allow_missing_diacritics=payload.allow_missing_diacritics,
+            )
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        normalized = payload.model_copy(update={"style": style})
+        project["subtitles"] = {
+            "status": "running",
+            "progress": "Pregătesc transcrierea...",
+            "error": None,
+            "style": style,
+            "settings": normalized.model_dump(),
+            "stats": None,
+            "warnings": [],
+            "cues": [],
+            "cues_total": 0,
+            "updated_at": _now(),
+        }
+        store.write(project)
+        thread = threading.Thread(target=_subtitles_job, args=(project_id, normalized), daemon=True)
+        thread.start()
+        return _public_project(project)
+
+    def _subtitle_file(project_id: str, suffix: str) -> Path:
+        project = store.read(project_id)
+        state = project.get("subtitles") or {}
+        if state.get("status") == "running":
+            raise HTTPException(status_code=409, detail="Subtitrările se generează încă.")
+        path = store.project_dir(project_id) / f"subtitles{suffix}"
+        if state.get("status") != "done" or not path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Subtitrările nu au fost generate. Rulează mai întâi generarea din pasul Plan.",
+            )
+        return path
+
+    def _subtitle_response(project_id: str, suffix: str, media_type: str) -> Response:
+        project = store.read(project_id)
+        path = _subtitle_file(project_id, suffix)
+        slug = slugify(((project.get("plan") or {}).get("project") or {}).get("name")) or "framaflux"
+        headers: dict[str, str] = {}
+        if suffix != ".json":
+            headers["Content-Disposition"] = f'attachment; filename="{slug}_subtitrari{suffix}"'
+        return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
+
+    @app.get("/api/projects/{project_id}/subtitles.ass")
+    def subtitles_ass(project_id: str) -> Response:
+        return _subtitle_response(project_id, ".ass", "text/x-ssa; charset=utf-8")
+
+    @app.get("/api/projects/{project_id}/subtitles.srt")
+    def subtitles_srt(project_id: str) -> Response:
+        return _subtitle_response(project_id, ".srt", "application/x-subrip; charset=utf-8")
+
+    @app.get("/api/projects/{project_id}/subtitles.json")
+    def subtitles_json(project_id: str) -> Response:
+        return _subtitle_response(project_id, ".json", "application/json; charset=utf-8")
+
+    def _render_job(project_id: str, subtitles: Path | None = None) -> None:
+        try:
+            project = store.read(project_id)
+            project["progress"] = (
+                "Randare video cu FFmpeg (subtitrări arse)..."
+                if subtitles is not None
+                else "Randare video cu FFmpeg..."
+            )
             store.write(project)
             output = store.project_dir(project_id) / "output.mp4"
-            result = render_plan(project["plan"], output)
+            result = render_plan(project["plan"], output, subtitles=subtitles)
             project["progress"] = "Verificare output..."
             store.write(project)
             report = verify_video(output, project["plan"])
@@ -588,6 +1329,7 @@ def create_app(
                 "elapsed_seconds": result["elapsed_seconds"],
                 "size_bytes": result["size_bytes"],
                 "report": report,
+                "subtitles": result.get("subtitles"),
             }
             project["status"] = STATUS_DONE if report["ok"] else STATUS_ERROR
             project["progress"] = None
@@ -611,20 +1353,38 @@ def create_app(
                 pass
 
     @app.post("/api/projects/{project_id}/render")
-    def render(project_id: str) -> dict[str, Any]:
+    def render(project_id: str, payload: RenderRequest | None = None) -> dict[str, Any]:
         project = store.read(project_id)
         if not project.get("plan"):
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
         if project.get("status") == STATUS_RENDERING:
             raise HTTPException(status_code=409, detail="Randarea este deja în curs.")
+        subs = project.get("subtitles") or {}
+        if subs.get("status") == "running":
+            raise HTTPException(
+                status_code=409,
+                detail="Subtitrările se generează încă. Așteaptă finalizarea înainte de randare.",
+            )
+        burn = True if payload is None else payload.burn_subtitles
+        subtitle_file: Path | None = None
+        if burn and subs.get("status") == "done" and (subs.get("stats") or {}).get("cues"):
+            candidate = store.project_dir(project_id) / "subtitles.ass"
+            if candidate.is_file():
+                subtitle_file = candidate
         project["status"] = STATUS_RENDERING
-        project["progress"] = "Pornire FFmpeg..."
+        project["progress"] = (
+            "Pornire FFmpeg (cu subtitrări arse)..." if subtitle_file else "Pornire FFmpeg..."
+        )
         project["error"] = None
         project["result"] = None
         store.write(project)
-        thread = threading.Thread(target=_render_job, args=(project_id,), daemon=True)
+        thread = threading.Thread(target=_render_job, args=(project_id, subtitle_file), daemon=True)
         thread.start()
-        return {"id": project_id, "status": STATUS_RENDERING}
+        return {
+            "id": project_id,
+            "status": STATUS_RENDERING,
+            "burn_subtitles": subtitle_file is not None,
+        }
 
     def _rendered_output(project: dict[str, Any]) -> Path:
         if project.get("status") == STATUS_RENDERING:
@@ -703,6 +1463,393 @@ def create_app(
         if not plan:
             raise HTTPException(status_code=404, detail="Planul nu este disponibil.")
         return plan
+
+    # ── Final-video (BT) subtitles: no timeline, no plan, source untouched ──
+
+    @app.get("/api/final/projects")
+    def list_final_projects() -> dict[str, Any]:
+        return {"projects": final_store.list()}
+
+    @app.post("/api/final/uploads")
+    async def upload_final_video(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+        original = _safe_filename(file.filename)
+        if Path(original).suffix.casefold() not in VIDEO_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Fișierul {original} nu este un format video acceptat.",
+            )
+        upload_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        upload_dir = final_store.uploads / upload_id
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        target = upload_dir / original
+        size = 0
+        limit = MAX_UPLOAD_MB * 1024 * 1024
+        try:
+            with target.open("wb") as out:
+                while chunk := await file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > limit:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Uploadul depășește limita de {MAX_UPLOAD_MB} MB.",
+                        )
+                    out.write(chunk)
+            meta = {
+                "upload_id": upload_id,
+                "created_at": _now(),
+                "file": target.name,
+                "path": str(target.resolve()),
+                "size_bytes": size,
+            }
+            write_json(upload_dir / "meta.json", meta)
+            return {"upload_id": upload_id, "filename": target.name, "size_bytes": size}
+        except Exception:
+            shutil.rmtree(upload_dir, ignore_errors=True)
+            raise
+        finally:
+            await file.close()
+
+    @app.post("/api/final/projects")
+    def create_final_project(payload: FinalProjectRequest) -> dict[str, Any]:
+        if payload.upload_id:
+            meta = final_store.upload_meta(payload.upload_id)
+            video_path = Path(meta["path"]).resolve()
+            source_mode = "upload"
+        elif payload.video:
+            if studio_mode != "local":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Modul cloud nu permite accesul la fișiere locale; încarcă videoul.",
+                )
+            video_path = _clean_path(payload.video)
+            source_mode = "local"
+        else:
+            raise HTTPException(
+                status_code=400, detail="Alege un video local sau încarcă un fișier video."
+            )
+        if not video_path.is_file():
+            raise HTTPException(status_code=400, detail=f"Videoul final nu există: {video_path}")
+        if video_path.suffix.casefold() not in VIDEO_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Formatul {video_path.suffix or '?'} nu este un video acceptat.",
+            )
+        try:
+            info = probe_clip(video_path)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        project_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        default_label = suggest_output_label(video_path)
+        requested = (payload.name or "").strip()
+        label = safe_output_name(requested, default_label) if requested else default_label
+        outputs = output_names(video_path, label)
+        project = {
+            "id": project_id,
+            "kind": "final",
+            "created_at": _now(),
+            "updated_at": _now(),
+            "status": "ready",
+            "source_mode": source_mode,
+            "video": {
+                "file": video_path.name,
+                "path": str(video_path),
+                "duration": info["duration"],
+                "width": info["width"],
+                "height": info["height"],
+                "fps": info["fps"],
+                "has_audio": bool(info.get("has_audio")),
+                "size_bytes": int(info.get("size_bytes") or video_path.stat().st_size),
+            },
+            "name": outputs["label"],
+            "outputs": outputs,
+            "text": "",
+            "text_source": "none",
+            "transcript": None,
+            "subtitles": None,
+            "render": None,
+        }
+        final_store.write(project)
+        return _final_public(project)
+
+    @app.get("/api/final/projects/{project_id}")
+    def get_final_project(project_id: str) -> dict[str, Any]:
+        return _final_public(final_store.read(project_id))
+
+    @app.patch("/api/final/projects/{project_id}")
+    def update_final_project(project_id: str, payload: FinalTextRequest) -> dict[str, Any]:
+        current = final_store.read(project_id)
+        _final_not_busy(current)
+
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            source_path = Path(project["video"]["path"])
+            if payload.name is not None:
+                requested = payload.name.strip()
+                label = (
+                    safe_output_name(requested, suggest_output_label(source_path))
+                    if requested
+                    else suggest_output_label(source_path)
+                )
+                project["outputs"] = output_names(source_path, label)
+                project["name"] = project["outputs"]["label"]
+            if payload.text is not None:
+                new_text = _normalize_final_text(payload.text)
+                if new_text != (project.get("text") or ""):
+                    project["text"] = new_text
+                    project["text_source"] = "manual" if new_text.strip() else "none"
+                    for key in ("subtitles", "render"):
+                        state = project.get(key)
+                        if isinstance(state, dict) and state.get("status") == "done":
+                            state["stale"] = True
+            return project
+
+        return _final_public(final_store.update(project_id, mutate))
+
+    @app.post("/api/final/projects/{project_id}/transcribe")
+    def transcribe_final_project(
+        project_id: str, payload: FinalTranscribeRequest
+    ) -> dict[str, Any]:
+        project = final_store.read(project_id)
+        _final_not_busy(project)
+        try:
+            normalize_language(payload.language)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        state = {
+            "status": "running",
+            "progress": "Pregătesc transcrierea locală (Whisper)...",
+            "error": None,
+            "settings": payload.model_dump(),
+            "stats": None,
+            "warnings": [],
+            "cues": [],
+            "cues_total": 0,
+            "text": "",
+            "updated_at": _now(),
+        }
+
+        def start(project_state: dict[str, Any]) -> dict[str, Any]:
+            project_state["status"] = "transcribing"
+            project_state["transcript"] = state
+            return project_state
+
+        updated = final_store.update(project_id, start)
+        threading.Thread(
+            target=_final_transcribe_job, args=(final_store, project_id, payload), daemon=True
+        ).start()
+        return _final_public(updated)
+
+    @app.post("/api/final/projects/{project_id}/subtitles")
+    def build_final_project_subtitles(
+        project_id: str, payload: FinalSubtitlesRequest
+    ) -> dict[str, Any]:
+        project = final_store.read(project_id)
+        _final_not_busy(project)
+        try:
+            lang = normalize_language(payload.language)
+            style = prepare_style(
+                payload.style, allow_missing_diacritics=payload.allow_missing_diacritics
+            )
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        text_value = (
+            _normalize_final_text(payload.text)
+            if payload.text is not None
+            else str(project.get("text") or "")
+        )
+        state = {
+            "status": "running",
+            "progress": "Transcriu vorbirea local (Whisper) și aliniez textul...",
+            "error": None,
+            "style": style,
+            "settings": payload.model_dump(exclude={"text", "style"}),
+            "stats": None,
+            "warnings": [],
+            "cues": [],
+            "cues_total": 0,
+            "stale": False,
+            "updated_at": _now(),
+        }
+
+        def start(project_state: dict[str, Any]) -> dict[str, Any]:
+            project_state["status"] = "subtitling"
+            project_state["subtitles"] = state
+            if payload.text is not None:
+                project_state["text"] = text_value
+                project_state["text_source"] = "manual" if text_value.strip() else "none"
+            return project_state
+
+        updated = final_store.update(project_id, start)
+        threading.Thread(
+            target=_final_subtitles_job,
+            args=(final_store, project_id, payload, lang, text_value),
+            daemon=True,
+        ).start()
+        return _final_public(updated)
+
+    @app.post("/api/final/projects/{project_id}/render")
+    def render_final_project(
+        project_id: str, payload: FinalRenderRequest | None = None
+    ) -> dict[str, Any]:
+        request = payload or FinalRenderRequest()
+        project = final_store.read(project_id)
+        _final_not_busy(project)
+        subs = project.get("subtitles") or {}
+        if subs.get("status") != "done" or not (subs.get("stats") or {}).get("cues"):
+            raise HTTPException(
+                status_code=409,
+                detail="Generează mai întâi subtitrările (cu cel puțin un cuvânt rostit).",
+            )
+        if subs.get("stale"):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Textul s-a schimbat după generarea subtitrărilor; "
+                    "regenerează-le înainte de ardere."
+                ),
+            )
+        out_dir = final_store.project_dir(project_id)
+        ass_path = out_dir / "subtitrari.ass"
+        if not ass_path.is_file():
+            raise HTTPException(
+                status_code=409, detail="Fișierul .ass lipsește; regenerează subtitrările."
+            )
+        output = out_dir / "final_subtitrari.mp4"
+        try:
+            if output.is_file():
+                output.unlink()
+        except OSError:
+            pass
+        state = {
+            "status": "running",
+            "progress": "Ard subtitrările în video nou cu FFmpeg...",
+            "error": None,
+            "result": None,
+            "stale": False,
+            "updated_at": _now(),
+        }
+
+        def start(project_state: dict[str, Any]) -> dict[str, Any]:
+            project_state["status"] = "rendering"
+            project_state["render"] = state
+            return project_state
+
+        updated = final_store.update(project_id, start)
+        threading.Thread(
+            target=_final_render_job, args=(final_store, project_id, request), daemon=True
+        ).start()
+        return _final_public(updated)
+
+    def _final_draft_response(project_id: str, suffix: str, media_type: str) -> Response:
+        project = final_store.read(project_id)
+        state = project.get("transcript") or {}
+        if state.get("status") == "running":
+            raise HTTPException(status_code=409, detail="Transcrierea este încă în curs.")
+        path = final_store.project_dir(project_id) / f"transcriere{suffix}"
+        if state.get("status") != "done" or not path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Draftul nu este disponibil. Rulează transcrierea locală mai întâi.",
+            )
+        outputs = project.get("outputs") or {}
+        ext = suffix.lstrip(".")
+        if ext == "txt":
+            name = outputs.get("draft_txt") or f"transcriere{suffix}"
+        else:
+            stem = outputs.get("draft_stem") or "transcriere"
+            name = f"{stem}.{ext}"
+        headers = {} if suffix == ".json" else _attachment_headers(str(name))
+        return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
+
+    @app.get("/api/final/projects/{project_id}/draft.txt")
+    def final_draft_txt(project_id: str) -> Response:
+        return _final_draft_response(project_id, ".txt", "text/plain; charset=utf-8")
+
+    @app.get("/api/final/projects/{project_id}/draft.srt")
+    def final_draft_srt(project_id: str) -> Response:
+        return _final_draft_response(project_id, ".srt", "application/x-subrip; charset=utf-8")
+
+    @app.get("/api/final/projects/{project_id}/draft.ass")
+    def final_draft_ass(project_id: str) -> Response:
+        return _final_draft_response(project_id, ".ass", "text/x-ssa; charset=utf-8")
+
+    @app.get("/api/final/projects/{project_id}/draft.json")
+    def final_draft_json(project_id: str) -> Response:
+        return _final_draft_response(project_id, ".json", "application/json; charset=utf-8")
+
+    def _final_subtitle_response(project_id: str, ext: str, media_type: str) -> Response:
+        project = final_store.read(project_id)
+        state = project.get("subtitles") or {}
+        if state.get("status") == "running":
+            raise HTTPException(status_code=409, detail="Subtitrările se generează încă.")
+        path = final_store.project_dir(project_id) / f"subtitrari.{ext}"
+        if state.get("status") != "done" or not path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Subtitrările nu au fost generate. Rulează generarea mai întâi.",
+            )
+        outputs = project.get("outputs") or {}
+        name = outputs.get(ext) or f"subtitrari.{ext}"
+        headers = {} if ext == "json" else _attachment_headers(str(name))
+        return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
+
+    @app.get("/api/final/projects/{project_id}/subtitles.ass")
+    def final_subtitles_ass(project_id: str) -> Response:
+        return _final_subtitle_response(project_id, "ass", "text/x-ssa; charset=utf-8")
+
+    @app.get("/api/final/projects/{project_id}/subtitles.srt")
+    def final_subtitles_srt(project_id: str) -> Response:
+        return _final_subtitle_response(project_id, "srt", "application/x-subrip; charset=utf-8")
+
+    @app.get("/api/final/projects/{project_id}/subtitles.json")
+    def final_subtitles_json(project_id: str) -> Response:
+        return _final_subtitle_response(project_id, "json", "application/json; charset=utf-8")
+
+    @app.get("/api/final/projects/{project_id}/text.txt")
+    def final_text_txt(project_id: str) -> Response:
+        project = final_store.read(project_id)
+        outputs = project.get("outputs") or {}
+        name = f"{outputs.get('label') or 'final'}.txt"
+        text = str(project.get("text") or "")
+        return Response(
+            content=(text + "\n") if text else "",
+            media_type="text/plain; charset=utf-8",
+            headers=_attachment_headers(name),
+        )
+
+    @app.get("/api/final/projects/{project_id}/source")
+    def final_source_video(project_id: str) -> FileResponse:
+        project = final_store.read(project_id)
+        path = Path(str((project.get("video") or {}).get("path") or ""))
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Videoul sursă nu mai este disponibil.")
+        return FileResponse(path)
+
+    def _final_rendered_output(project: dict[str, Any]) -> Path:
+        render = project.get("render") or {}
+        if render.get("status") == "running":
+            raise HTTPException(status_code=409, detail="Randarea finală este în curs.")
+        result = render.get("result") or {}
+        output = Path(str(result.get("output") or ""))
+        if render.get("status") != "done" or not result.get("output") or not output.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Videoul cu subtitrări nu este disponibil. Rulează arderea mai întâi.",
+            )
+        return output
+
+    @app.get("/api/final/projects/{project_id}/video")
+    def final_rendered_video(project_id: str) -> FileResponse:
+        project = final_store.read(project_id)
+        output = _final_rendered_output(project)
+        return FileResponse(output, media_type="video/mp4")
+
+    @app.get("/api/final/projects/{project_id}/download")
+    def final_rendered_download(project_id: str) -> FileResponse:
+        project = final_store.read(project_id)
+        output = _final_rendered_output(project)
+        outputs = project.get("outputs") or {}
+        name = str(outputs.get("video") or "final_subtitrari.mp4")
+        return FileResponse(output, media_type="video/mp4", filename=name)
 
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="studio-ui")
     return app

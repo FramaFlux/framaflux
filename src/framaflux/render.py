@@ -28,6 +28,20 @@ def default_output_path(plan: dict[str, Any]) -> Path:
     return Path("output") / f"{slug}_{seconds}s.mp4"
 
 
+def default_subtitles_path(plan: dict[str, Any]) -> Path:
+    """ASS file used by ``render --subtitles`` when no path is given."""
+    slug = plan["project"].get("slug") or "montaj"
+    return Path("output") / f"{slug}_subtitles.ass"
+
+
+def _ffmpeg_filter_path(path: str | Path) -> str:
+    """Quote a path for an FFmpeg filter option (Windows drive colon escaped)."""
+    text = Path(path).resolve().as_posix()
+    for char in ("\\", ":", "'", ",", "[", "]", ";"):
+        text = text.replace(char, "\\" + char)
+    return f"'{text}'"
+
+
 def _audio_pre_filter(duration: float, fade: float) -> str:
     chain = f"atrim=start=0:end={duration:.6f},asetpts=PTS-STARTPTS"
     if fade > 0:
@@ -106,14 +120,30 @@ def measure_loudnorm_stats(
         return None
 
 
-def build_render_command(plan: dict[str, Any], out_path: str | Path) -> list[str]:
-    """Build the FFmpeg argument list. Kept separate so it can be tested."""
+def build_render_command(
+    plan: dict[str, Any],
+    out_path: str | Path,
+    subtitles: str | Path | None = None,
+) -> list[str]:
+    """Build the FFmpeg argument list. Kept separate so it can be tested.
+
+    ``subtitles`` is an optional ASS file burned into the video with libass
+    (the karaoke word colors are already encoded in the ASS events).
+    """
     validate_plan(plan)
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise FramaFluxError(
             "ffmpeg nu a fost găsit în PATH. Instalează FFmpeg și redeschide terminalul."
         )
+    subtitle_file: Path | None = None
+    if subtitles:
+        subtitle_file = Path(subtitles)
+        if not subtitle_file.is_file():
+            raise FramaFluxError(
+                f"Fișierul de subtitrări nu există: {subtitle_file}. "
+                "Rulează mai întâi `framaflux subtitles <plan.json>`."
+            )
 
     project = plan["project"]
     timeline = plan["timeline"]
@@ -170,6 +200,10 @@ def build_render_command(plan: dict[str, Any], out_path: str | Path) -> list[str
         )
     concat_inputs = "".join(f"[v{i}]" for i in range(len(segments)))
     filters.append(f"{concat_inputs}concat=n={len(segments)}:v=1:a=0[vout]")
+    video_label = "[vout]"
+    if subtitle_file is not None:
+        filters.append(f"[vout]ass={_ffmpeg_filter_path(subtitle_file)}[vsub]")
+        video_label = "[vsub]"
 
     fade = max(0.0, min(float(audio.get("fade_out", 1.5)), duration))
     lufs = float(audio.get("loudness_lufs", -14.0))
@@ -191,7 +225,7 @@ def build_render_command(plan: dict[str, Any], out_path: str | Path) -> list[str
         "-filter_complex",
         ";".join(filters),
         "-map",
-        "[vout]",
+        video_label,
         "-map",
         "[aout]",
         "-c:v",
@@ -304,11 +338,21 @@ def conform_loudness(out_path: str | Path, plan: dict[str, Any], max_attempts: i
     return measurements
 
 
-def render_plan(plan: dict[str, Any], out_path: str | Path | None = None) -> dict[str, Any]:
+def render_plan(
+    plan: dict[str, Any],
+    out_path: str | Path | None = None,
+    subtitles: str | Path | None = None,
+) -> dict[str, Any]:
     """Render the plan. Returns output path, elapsed seconds and command length."""
-    target = Path(out_path) if out_path else default_output_path(plan)
+    if out_path:
+        target = Path(out_path)
+    else:
+        target = default_output_path(plan)
+        if subtitles:
+            # Keep the clean render intact when burning subtitles.
+            target = target.with_name(target.stem + "_subtitrari" + target.suffix)
     target.parent.mkdir(parents=True, exist_ok=True)
-    cmd = build_render_command(plan, target)
+    cmd = build_render_command(plan, target, subtitles=subtitles)
 
     started = time.perf_counter()
     try:
@@ -347,4 +391,155 @@ def render_plan(plan: dict[str, Any], out_path: str | Path | None = None) -> dic
         "frames": int(plan["timeline"]["end_frame"]),
         "size_bytes": target.stat().st_size,
         "loudness_trace": loudness_trace,
+        "subtitles": str(subtitles) if subtitles else None,
+    }
+
+
+# --------------------------------------------------------------------------- final video
+
+
+def default_final_output_path(
+    video: str | Path,
+    out: str | Path | None = None,
+    name: str | None = None,
+) -> Path:
+    """Where the subtitled final video is written; the source is never replaced.
+
+    Derived names always carry ``_subtitrari`` (e.g. ``colindatori-sc-96 final``
+    -> ``colindatori-sc-96 final_subtitrari.mp4``). An explicit ``out`` file
+    path is used as given; a directory gets the derived filename inside.
+    """
+    from .final import derived_output_stem, safe_output_name, suggest_output_label
+
+    source = Path(video)
+    label = safe_output_name(name, source.stem) if name else suggest_output_label(source)
+    stem = derived_output_stem(label)
+    if out:
+        target = Path(out)
+        if target.is_dir():
+            return target / f"{stem}.mp4"
+        if target.suffix.casefold() in {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}:
+            return target
+        return target.with_name(f"{target.name}.mp4")
+    return source.with_name(f"{stem}.mp4")
+
+
+def build_final_render_command(
+    video: str | Path,
+    out_path: str | Path,
+    subtitles: str | Path,
+    *,
+    crf: int = 18,
+    preset: str = "medium",
+    audio_bitrate: str = "192k",
+    audio_rate: int = 48000,
+) -> list[str]:
+    """FFmpeg command that burns an ASS file onto an existing final video."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise FramaFluxError(
+            "ffmpeg nu a fost găsit în PATH. Instalează FFmpeg și redeschide terminalul."
+        )
+    source = Path(video)
+    subtitle_file = Path(subtitles)
+    target = Path(out_path)
+    if not source.is_file():
+        raise FramaFluxError(f"Videoul final nu există: {source}")
+    if not subtitle_file.is_file():
+        raise FramaFluxError(
+            f"Fișierul de subtitrări nu există: {subtitle_file}. "
+            "Generează mai întâi subtitrările."
+        )
+    try:
+        if target.resolve() == source.resolve():
+            raise FramaFluxError(
+                "Videoul final nu poate fi suprascris. Alege alt nume de ieșire."
+            )
+    except OSError:
+        pass
+    return [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(source),
+        "-vf",
+        f"ass={_ffmpeg_filter_path(subtitle_file)}",
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        str(preset),
+        "-crf",
+        str(int(crf)),
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        str(audio_bitrate),
+        "-ar",
+        str(int(audio_rate)),
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        str(target),
+    ]
+
+
+def render_final_video(
+    video: str | Path,
+    subtitles: str | Path,
+    out_path: str | Path | None = None,
+    *,
+    name: str | None = None,
+    crf: int = 18,
+    preset: str = "medium",
+) -> dict[str, Any]:
+    """Burn subtitles into a new MP4; the edited source video stays untouched."""
+    source = Path(video)
+    target = (
+        Path(out_path)
+        if out_path
+        else default_final_output_path(source, name=name)
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    cmd = build_final_render_command(source, target, subtitles, crf=crf, preset=preset)
+    started = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError as exc:
+        raise FramaFluxError(f"Nu pot porni FFmpeg: {exc}") from exc
+    log_path = target.with_name(target.name + ".ffmpeg.log")
+    if proc.returncode != 0:
+        log_path.write_text(
+            subprocess.list2cmdline(cmd) + "\n\n" + (proc.stderr or ""),
+            encoding="utf-8",
+        )
+        tail = [line for line in (proc.stderr or "").strip().splitlines() if line.strip()][-4:]
+        detail = " | ".join(tail) if tail else "fără detalii"
+        raise FramaFluxError(f"Randarea finală a eșuat: {detail} (log: {log_path})")
+    if log_path.exists():
+        log_path.unlink()
+    if not target.is_file() or target.stat().st_size == 0:
+        raise FramaFluxError(f"FFmpeg nu a produs fișierul {target}.")
+    return {
+        "output": str(target),
+        "source": str(source),
+        "elapsed_seconds": round(time.perf_counter() - started, 2),
+        "size_bytes": target.stat().st_size,
+        "subtitles": str(subtitles),
     }

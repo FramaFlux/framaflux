@@ -12,5 +12,7 @@ Randează planul FramaFlux aprobat: $ARGUMENTS
 
 Pași:
 1. Rulează `framaflux render "<plan.json>"` (dacă `framaflux` nu e în PATH, folosește `.venv\Scripts\framaflux.exe`). Verificarea automată pornește după randare.
-2. Raportează: durata randării, calea MP4-ului și rezultatul verificării (x/y verificări, durată, rezoluție, LUFS, câte tăieturi cad pe ritm).
+   - Dacă am cerut subtitrări arse sau argumentele conțin `--subtitrari` (sau `--subtitles`), folosește `framaflux render "<plan.json>" --subtitles`. Dacă nu există deja `output/<nume>_subtitrari.ass`, rulează mai întâi `framaflux subtitles "<plan.json>"` cu fontul și culorile cerute (vezi `/subtitrari`).
+   - Fără cerere explicită de subtitrări, randarea rămâne curată (fără text ars).
+2. Raportează: durata randării, calea MP4-ului, dacă subtitrările au fost arse, și rezultatul verificării (x/y verificări, durată, rezoluție, LUFS, câte tăieturi cad pe ritm).
 3. Dacă vreo verificare eșuează, spune exact care și ce sugerezi; nu modifica originalele.

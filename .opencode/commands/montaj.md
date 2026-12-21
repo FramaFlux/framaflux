@@ -19,4 +19,4 @@ Pași:
 2. Rulează `framaflux report <plan.json>` și citește raportul Markdown generat; arată-mi rezumatul și tabelul tăieturilor.
 3. **Oprește-te și cere aprobarea mea explicită înainte de randare.** Nu randa fără confirmarea mea.
 4. După aprobare rulează `framaflux render <plan.json>` (verificarea pornește automat) și raportează rezultatul verificării și calea MP4-ului.
-5. Menționează opțional că pot exporta timeline-ul Premiere cu `framaflux export-premiere <plan.json>` sau comanda `/premiere`.
+5. Menționează opțional că pot adăuga subtitrări karaoke cu `/subtitrari` (font ales, culoare pentru cuvântul rostit), că le pot arde la randare cu `/randeaza --subtitrari`, și că pot exporta timeline-ul Premiere cu `framaflux export-premiere <plan.json>` sau comanda `/premiere`.

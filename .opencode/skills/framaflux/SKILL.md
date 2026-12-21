@@ -1,6 +1,6 @@
 ---
 name: FramaFlux
-description: Local-first, beat-synced video montage. Use when the user asks to assemble clips from a folder into a ~60s MP4 on a soundtrack, export a Premiere timeline, add dynamic captions or effects, or run FramaFlux commands such as doctor, scan, beats, plan, report, render, verify or export-premiere.
+description: Local-first, beat-synced video montage. Use when the user asks to assemble clips from a folder into a ~60s MP4 on a soundtrack, export a Premiere timeline, add dynamic captions or effects, transcribe a final video locally with an editable draft, align corrected text to speech, burn karaoke subtitles into a new MP4 (source untouched), or run FramaFlux commands such as doctor, scan, beats, plan, report, fonts, transcribe, subtitles, final, burn, render, verify or export-premiere.
 ---
 
 # FramaFlux
@@ -38,7 +38,13 @@ framaflux scan  "<clip folder>" -o output/scan.json
 framaflux beats "<music file>" -o output/beats.json
 framaflux plan  "<clip folder>" --music "<music>"  # scan + beats + EDL JSON
 framaflux report output/<slug>_plan.json            # Markdown plan report (review before render)
-framaflux render output/<slug>_plan.json            # MP4 + automatic verify
+framaflux fonts [--search X] [--all] [--refresh]    # installed fonts + Romanian diacritics coverage
+framaflux transcribe "<video or audio>"            # local Whisper draft: *_transcriere.txt + .ass/.srt/.json
+framaflux final "<final video>" --text-file text.txt  # align corrected text to speech + burn *_subtitrari.mp4 (source untouched)
+framaflux burn "<video>" "<subtitles.ass>"         # burn any ASS into a new MP4 (source untouched)
+framaflux subtitles output/<slug>_plan.json         # legacy plan flow: Whisper -> ASS karaoke + SRT + JSON
+framaflux render output/<slug>_plan.json            # MP4 + automatic verify (clean, no captions)
+framaflux render output/<slug>_plan.json --subtitles  # burn-in the generated ASS and verify again
 framaflux verify output/<slug>_60s.mp4 --plan output/<slug>_plan.json
 framaflux export-premiere output/<slug>_plan.json   # FCP7 XML for Premiere
 ```
@@ -49,8 +55,14 @@ Chat commands (`.opencode/commands/`) run these from natural language:
   for explicit approval → render + verify. This is the full end-to-end flow.
 - `/planifica <folder> [piesă] [opțiuni]` — plan + Markdown report only, no
   render; use it to review and approve.
-- `/randeaza [plan.json]` — render an approved plan (latest `output/*_plan.json`
-  if no path is given) and report verification.
+- `/randeaza [plan.json] [--subtitrari]` — render an approved plan (latest
+  `output/*_plan.json` if no path is given) and report verification; add
+  `--subtitrari` to burn the generated ASS into the MP4.
+- `/subtitrari [plan.json | final video] [font] [culori] [mod] [text]` — on a
+  plan: legacy karaoke subtitles (ASS + SRT + JSON) from clip speech or the
+  soundtrack (`--source music`). On a final video returned from Premiere:
+  optional local draft (`transcribe`), align the corrected text to speech, burn
+  `<label>_subtitrari.mp4` (source untouched).
 - `/premiere [plan.json]` — export the Premiere FCP7 XML timeline.
 - `/verifica [video.mp4] [plan.json]` — verify a rendered MP4.
 
@@ -64,17 +76,26 @@ order, warnings, next commands).
 
 `studio` options: `--port 8765`, `--host 127.0.0.1`, `--no-open`,
 `--data studio_data`, `--mode local|cloud`. The browser UI drives the same
-pipeline through a REST API (`/api/health`, `/api/defaults`,
-`/api/projects`, `/api/uploads`, `/api/projects/{id}/plan|report.md|replan|render|video|download|verify|premiere.xml`).
+pipeline through a REST API (`/api/health`, `/api/defaults`, `/api/fonts`,
+`/api/projects`, `/api/uploads`, `/api/projects/{id}/plan|report.md|replan|render|video|download|verify|premiere.xml`,
+`POST /api/projects/{id}/subtitles`, `GET /api/projects/{id}/subtitles.ass|.srt|.json`
+plus the final-video (no timeline) flow: `/api/final/uploads`,
+`/api/final/projects[/{id}]` (GET/POST/PATCH), `POST /api/final/projects/{id}/transcribe|subtitles|render`,
+`GET /api/final/projects/{id}/draft.txt|.srt|.ass|.json`, `/subtitles.ass|.srt|.json`,
+`/source|video|download`).
 Project state lives in `studio_data/` (ignored by Git). `--mode cloud` disables
 local folder access; it is the switch the future framaflux.ro deployment uses.
+The Studio UI has two workflows: "Montaj pe ritm" (legacy plan flow) and
+"Video final" (3 skippable steps: Video final → Text & voce → Stil & randare).
 
 `plan` options: `--target 60`, `--cut-mode music|fixed` (default `music`),
 `--every N` (fixed-mode spacing, default 2; passing it alone switches to
 `fixed`), `--fade-out 1.5`, `--lufs -14`, `--width 1920`, `--height 1080`,
 `--fps 30`, `--order chronological|folder` (default `chronological`),
 `--name "..."`, `--out output/plan.json`, `--config file.json`.
-`render` options: `-o output/custom.mp4`, `--no-verify`.
+`render` options: `-o output/custom.mp4`, `--no-verify`,
+`--subtitles [ASS]` (no value = `output/<slug>_subtitles.ass`; an explicit path
+burns that file; without the flag the render stays clean).
 
 Premiere export (E2):
 
@@ -97,6 +118,111 @@ reason, comment includes time and salience). Audio is stereo per track:
 It uses `file://localhost/...` URLs to the untouched originals; no render is
 needed. Studio exposes the same export through the "Export Premiere XML"
 buttons (`GET /api/projects/{id}/premiere.xml`).
+
+Subtitles (E4) — final-video workflow (primary) and legacy plan flow:
+
+```bash
+framaflux fonts [--all] [--search NAME] [--refresh]   # ✓ fonts have all Romanian diacritics
+# 1. optional editable local draft from the final video returned from Premiere
+framaflux transcribe "colindatori-sc-96 final.mp4" --model medium --language ro
+#    -> colindatori-sc-96 final_transcriere.txt (edit/correct it) + .ass/.srt/.json
+# 2. align corrected text to speech and burn a NEW MP4 (source untouched)
+framaflux final "colindatori-sc-96 final.mp4" --text-file "text corectat.txt" \
+  --name "colindatori-sc-96 final" \
+  --font "Georgia" --color "#FFFFFF" --highlight "#FFD24A" --highlight-mode jump
+#    -> "colindatori-sc-96 final_subtitrari.mp4/.ass/.srt/.json"; --no-render = files only
+framaflux burn "<video>" "<subtitles.ass>"            # burn any ASS into a new MP4
+
+# legacy plan flow
+framaflux subtitles <plan.json> \
+  --font "Georgia" --color "#FFFFFF" --highlight "#FFD24A" \
+  --highlight-mode jump --source clips --model small
+framaflux render <plan.json> --subtitles             # burns output/<slug>_subtitles.ass
+```
+
+- **Final-video workflow (no timeline, no plan)** — FramaFlux renders the clean
+  montage (`colindatori-sc-96_61s.mp4`), the user edits main parts in Premiere
+  Pro 2019 and returns the final video. `framaflux transcribe <video|audio>` is
+  also a standalone local transcriber: it writes an editable draft
+  `<stem>_transcriere.txt` (one line per caption) plus `.ass/.srt/.json`.
+  `framaflux final <video> --text ...` / `--text-file ...` aligns the user's
+  corrected tokens (diacritics, punctuation, names) word-by-word to the speech
+  recognized by Whisper (DP on folded keys; unmatched tokens interpolated
+  between anchors; no speech -> uniform spread with an explicit warning), then
+  writes `.ass/.srt/.json` and, unless `--no-render`, burns a **new** MP4 with
+  libass. Without `--text`/`--text-file`, `final` uses direct local
+  transcription. Naming: `suggest_output_label("colindatori-sc-96BT.mp4")` ->
+  `colindatori-sc-96 final`; derived files are
+  `colindatori-sc-96 final_subtitrari.mp4/.ass/.srt/.json`; the source video is
+  never overwritten (`--name` custom label, `--out` explicit base/dir). Text
+  files support UTF-8/UTF-16/cp1250; `--text` accepts a literal string or an
+  existing .txt/.md path.
+- **Transcription** — `faster-whisper` runs locally with word timestamps; audio
+  is decoded per file by FFmpeg to 16 kHz mono PCM (avoids the `av`/faster-whisper
+  decode incompatibility). `vad_filter` is on by default so music-only clips do
+  not hallucinate words (`--no-vad` disables). Default model `medium` (more
+  accurate, slower on CPU; `tiny|base|small|medium|large-v3|large-v3-turbo`),
+  default language `ro` (`auto`, `en`, `fr`, `de`, `es`, `it`, `pt`, `nl`, `hu`,
+  `el`, `tr`, `uk`, `ru` also accepted). GPU is tried first only with
+  `--device auto`/`cuda`; on the current laptop CUDA is unusable, so it
+  automatically falls back to CPU int8. First run downloads the model once into
+  the Hugging Face cache; per-file transcripts are cached in
+  `output/.whisper/<sha1>.json` (Studio: `studio_data/.whisper/`), so a new
+  style/color does not retranscribe. Install with
+  `pip install -e ".[subtitles]"` (faster-whisper, fonttools, numpy).
+- **Fonts** — `fonts.py` scans system fonts plus `assets/fonts/` and
+  `studio_data/fonts/` (drop custom `.ttf`/`.otf` there). FontTools checks the
+  cmap for `ă â î ș ț` and uppercase. `framaflux fonts` lists only complete
+  fonts by default (✓; `?` = not verified without fontTools; `--all` shows the
+  rest). `resolve_font` accepts a family name, a file stem or a font path and
+  errors unless `--allow-missing-diacritics` is passed. Default `Arial`; count
+  on the current machine: 440 styles / 130 families, 96 families complete.
+- **Karaoke ASS** — styled ASS generated with libass (no fontconfig needed; FFmpeg
+  resolves the font family). `color` is the base color, `highlight` is the
+  spoken-word color, `outline_color`/`outline`/`shadow` keep text legible.
+  `highlight_mode`: `jump` (classic karaoke, spoken word switches to highlight
+  and stays), `sweep` (`\kf` fill), `active` (spoken word turns highlight then
+  returns to base). Word timing comes from Whisper, clamped per segment. Other
+  style options: `--font-size 62`, `--position bottom|middle|top`, `--margin-v`,
+  `--bold/--no-bold`, `--italic`, `--uppercase`, `--max-chars 40`,
+  `--max-words 6`, `--outline`, `--shadow`. Colours accept `#RRGGBB`.
+- **Legacy plan outputs** — `output/<slug>_subtitles.ass`, `.srt`, `.json`
+  (style, stats, cues and words); `--out` overrides the base path. Cues carry
+  `segment`/`clip` so stats show how many segments have speech. Stats/warnings
+  are honest about sparse speech; on the real "Colindători SC 96" footage only
+  2/40 segments had recognizable words (short chants), and the music-only
+  soundtrack yields nothing with `small` — use `--source music` if the user
+  wants sung lyrics and say what was found rather than inventing captions. The
+  real returned video `colindatori-sc-96 final` was not present locally, so the
+  final flow was verified end-to-end on a synthetic speech clip (draft `small`,
+  corrected text aligned 9/9, burn to `colindatori-sc-96 final_subtitrari.mp4`,
+  source byte-identical); say so instead of claiming it was run on the real
+  final video.
+- **Studio** — mode switch in the top bar: "Montaj pe ritm" (legacy: Surse →
+  Plan with the "Subtitrări după voce" card → Randare with "Arde subtitrările în
+  randare") and "Video final" (3 skippable steps: 1 Video final — local path or
+  upload, proposed label `colindatori-sc-96 final`; 2 Text & voce — generate a
+  local draft, download it, edit/paste corrected text, save; 3 Stil & randare —
+  font select grouped by diacritics coverage (fonts without all diacritics
+  hidden until show-all; picking one sends `allow_missing_diacritics`), base and
+  highlight colour pickers + hex, highlight mode, size, position, uppercase,
+  max words, model, language, VAD, live preview, ASS/SRT/JSON links and "Arde
+  subtitrările într-un MP4 nou"). API for the final flow:
+  `POST /api/final/uploads`, `GET/POST /api/final/projects`,
+  `GET/PATCH /api/final/projects/{id}`,
+  `POST /api/final/projects/{id}/transcribe|subtitles|render`,
+  `GET /api/final/projects/{id}/draft.txt|.srt|.ass|.json`,
+  `/subtitles.ass|.srt|.json`, `/source|video|download`. State lives in
+  `studio_data/final/projects/<id>/`; uploads in `studio_data/final/uploads/`.
+  Draft generation never overwrites manually edited text; changing the text
+  marks generated subtitles/render stale and blocks burning (409) until
+  regenerated; text edits, transcription, subtitle generation and render are
+  refused (409) while a job runs; drafts don't include plan/timeline. Legacy
+  API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
+  background job with `subtitles.status` running/done/error and progress),
+  `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused
+  (409) while transcription runs and replanning clears subtitles.
 
 ## How the pipeline works
 
@@ -180,6 +306,7 @@ buttons (`GET /api/projects/{id}/premiere.xml`).
 | Video | libx264, CRF 18, preset medium, yuv420p |
 | Audio output | AAC 192k, 48 kHz, stereo |
 | Premiere export | FCP7 XML (xmeml), Premiere 2019+ (E2) |
+| Subtitles | Whisper `medium`, language `ro`, source `clips`, VAD on, CPU fallback, font `Arial` 62 px bold, base `#FFFFFF`, highlight `#FFD24A`, mode `jump`, bottom, margin 90, max 6 words / 40 chars, uppercase off; final-video labels derived as `<label>_subtitrari.*`, source untouched |
 
 The defaults live in `src/framaflux/config.py` and mirror `config.example.json`.
 Ask before changing them globally; per-run CLI flags are fine.
@@ -206,10 +333,15 @@ Ask before changing them globally; per-run CLI flags are fine.
    re-run `plan` with options or edit the JSON segments, then `report` again
    and `render`. Never touch source clips.
 5. Run `framaflux render "<plan>"` — or suggest the user open `framaflux studio`
-   and upload/point to the same sources if they prefer clicking through.
-   Report exit status, output path, elapsed time, size, and the verify summary.
-   If verification fails, read the report and report the exact failing check;
-   do not claim success.
+   and upload/point to the same sources if they prefer clicking through. If the
+   user wants karaoke captions, first run `framaflux subtitles "<plan>"` with
+   their font/colors/mode (see "Subtitles" above; never use a font without
+   Romanian diacritics unless they explicitly accept it) and then
+   `framaflux render "<plan>" --subtitles` (or use Studio's subtitles card and
+   "Randează cu subtitrări"). Report exit status, output path, elapsed time,
+   size, whether captions were burned, and the verify summary. If verification
+   fails, read the report and report the exact failing check; do not claim
+   success.
 6. Offer `framaflux export-premiere "<plan>"` (and Studio's "Export Premiere
    XML" button) as a separate optional step. Tell the user where the XML was
    written and that importing it in Premiere Pro (File → Import, Ctrl+I)
@@ -220,6 +352,20 @@ Ask before changing them globally; per-run CLI flags are fine.
    enable selected takes (right-click the audio clip → Enable, or Clip →
    Enable). Audio clips are not linked to the video clips, so enabling sound
    never disables the picture.
+7. Final-video subtitles (the user's primary E4 flow): when the user returns the
+   edited final video (e.g. `colindatori-sc-96 final.mp4`), do not touch it and
+   do not ask for plan/timeline/music. Optional: run `framaflux transcribe
+   "<video>"` locally, give the user the editable draft `.txt`, and wait for
+   the corrected text (or let them skip it and use direct transcription). Then
+   run `framaflux final "<video>" --text-file "<corrected.txt>"` (or `--text`)
+   with their chosen font/colors/mode (`--no-render` for files only); it
+   writes `<label>_subtitrari.ass/.srt/.json` and a new MP4
+   `<label>_subtitrari.mp4` (e.g. `colindatori-sc-96 final_subtitrari.mp4`).
+   Report captions/words/alignment stats, warnings and both the new MP4 and
+   that the source stayed intact. The same flow is in Studio mode "Video
+   final" (3 skippable steps); `/subtitrari <video> [text]` handles it from
+   chat. Default model is `medium` (slow on CPU; mention `small`/`base` if the
+   user wants speed).
 
 ## Cloud / GitHub notes
 

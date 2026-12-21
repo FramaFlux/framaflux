@@ -59,8 +59,12 @@
 
   <main class="shell">
     <aside class="rail">
+      <div class="mode-switch" role="tablist" aria-label="Flux de lucru">
+        <button class="mode-btn is-active" id="modeEdit" type="button" role="tab" aria-selected="true" title="Montaj pe ritm: clipuri + piesă → plan → randare">Montaj pe ritm</button>
+        <button class="mode-btn" id="modeFinal" type="button" role="tab" aria-selected="false" title="Video final editat în Premiere: subtitrări karaoke, fără timeline">Video final</button>
+      </div>
       <p class="rail-label">FLUX</p>
-      <ol class="steps" id="steps">
+      <ol class="steps" id="editSteps">
         <li class="step-link is-active" data-step="1">
           <span class="step-num">01</span>
           <span class="step-copy"><strong>Surse</strong><small>Clipuri + piesă</small></span>
@@ -72,6 +76,20 @@
         <li class="step-link is-disabled" data-step="3">
           <span class="step-num">03</span>
           <span class="step-copy"><strong>Randare</strong><small>MP4 verificat</small></span>
+        </li>
+      </ol>
+      <ol class="steps hidden" id="finalSteps">
+        <li class="step-link final-step is-active" data-final-step="1">
+          <span class="step-num">01</span>
+          <span class="step-copy"><strong>Video final</strong><small>Editat în Premiere</small></span>
+        </li>
+        <li class="step-link final-step is-disabled" data-final-step="2">
+          <span class="step-num">02</span>
+          <span class="step-copy"><strong>Text &amp; voce</strong><small>Draft local / corectat</small></span>
+        </li>
+        <li class="step-link final-step is-disabled" data-final-step="3">
+          <span class="step-num">03</span>
+          <span class="step-copy"><strong>Stil &amp; randare</strong><small>Karaoke în MP4 nou</small></span>
         </li>
       </ol>
 
@@ -301,6 +319,153 @@
           </div>
         </div>
 
+        <div class="card subtitles-card" id="subtitlesCard">
+          <div class="card-head subtitles-head">
+            <div>
+              <p class="card-kicker">SUBTITRĂRI KARAOKE</p>
+              <h2>Subtitrări după voce</h2>
+              <p class="muted subtitles-lede">Whisper transcrie vorbirea, iar cuvintele se colorează pe rând, exact când sunt rostite. Alegi fontul (verificat pentru diacriticele românești), culoarea de bază și culoarea cuvântului rostit.</p>
+            </div>
+            <div class="subtitle-preview" id="subtitlePreview" aria-hidden="true">
+              <span class="sub-preview-word" data-preview="hi">Știu</span>
+              <span class="sub-preview-word" data-preview="base">că</span>
+              <span class="sub-preview-word" data-preview="base">în</span>
+              <span class="sub-preview-word" data-preview="base">țară</span>
+              <span class="sub-preview-word" data-preview="base">e</span>
+              <span class="sub-preview-word" data-preview="base">Crăciun</span>
+            </div>
+          </div>
+
+          <div class="subtitle-grid">
+            <label class="field">
+              <span class="field-label">Fontul subtitrărilor</span>
+              <select id="subFont"><option value="">Se încarcă fonturile...</option></select>
+              <span class="field-hint" id="subFontHint">✓ = are toate diacriticele românești (ă â î ș ț și majuscule).</span>
+            </label>
+            <label class="field">
+              <span class="field-label">Sursa vorbirii</span>
+              <select id="subSource">
+                <option value="clips" selected>Vorbirea din clipuri (pe segmentele planului)</option>
+                <option value="music">Vorbirea din piesă (versuri, pe toată durata)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Model Whisper</span>
+              <select id="subModel">
+                <option value="base">base · rapid, mai puțin precis</option>
+                <option value="small" selected>small · echilibrat (recomandat)</option>
+                <option value="medium">medium · mai precis, mai lent</option>
+                <option value="large-v3">large-v3 · cel mai precis, foarte lent pe CPU</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Cum se schimbă culoarea</span>
+              <select id="subMode">
+                <option value="jump" selected>Karaoke clasic — cuvântul rostit se colorează și rămâne colorat</option>
+                <option value="sweep">Umplere lină — culoarea curge prin cuvântul rostit</option>
+                <option value="active">Doar cuvântul rostit — se colorează, apoi revine</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="subtitle-grid subtitle-grid-colors">
+            <div class="field field-color">
+              <span class="field-label">Culoarea de bază</span>
+              <div class="color-control">
+                <input type="color" id="subColor" value="#ffffff" aria-label="Culoarea de bază" />
+                <input type="text" id="subColorHex" value="#FFFFFF" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Culoarea de bază (hex)" />
+              </div>
+            </div>
+            <div class="field field-color">
+              <span class="field-label">Culoarea cuvântului rostit</span>
+              <div class="color-control">
+                <input type="color" id="subHighlight" value="#ffd24a" aria-label="Culoarea cuvântului rostit" />
+                <input type="text" id="subHighlightHex" value="#FFD24A" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Culoarea cuvântului rostit (hex)" />
+              </div>
+            </div>
+            <label class="field field-compact">
+              <span class="field-label">Mărime font <small>px</small></span>
+              <div class="input-unit">
+                <input id="subSize" type="number" min="24" max="160" step="2" value="62" />
+                <span>px</span>
+              </div>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Poziția</span>
+              <select id="subPosition">
+                <option value="bottom" selected>Jos</option>
+                <option value="middle">La mijloc</option>
+                <option value="top">Sus</option>
+              </select>
+            </label>
+          </div>
+
+          <details class="advanced subtitle-advanced">
+            <summary>Setări avansate subtitrări</summary>
+            <div class="subtitle-grid">
+              <label class="field field-compact">
+                <span class="field-label">Litere</span>
+                <select id="subCase">
+                  <option value="normal" selected>Normale (Știu că...)</option>
+                  <option value="upper">TOATE CU MAJUSCULE (ȘTIU CĂ...)</option>
+                </select>
+              </label>
+              <label class="field field-compact">
+                <span class="field-label">Cuvinte pe rând</span>
+                <div class="input-unit">
+                  <input id="subMaxWords" type="number" min="1" max="12" value="6" />
+                  <span>cuv.</span>
+                </div>
+              </label>
+              <label class="field field-compact">
+                <span class="field-label">Contur <small>px</small></span>
+                <div class="input-unit">
+                  <input id="subOutline" type="number" min="0" max="12" step="0.5" value="4" />
+                  <span>px</span>
+                </div>
+              </label>
+              <label class="field field-compact">
+                <span class="field-label">Umbră <small>px</small></span>
+                <div class="input-unit">
+                  <input id="subShadow" type="number" min="0" max="12" step="0.5" value="2" />
+                  <span>px</span>
+                </div>
+              </label>
+              <label class="field field-compact">
+                <span class="field-label">Limba</span>
+                <select id="subLanguage">
+                  <option value="ro" selected>Română</option>
+                  <option value="en">Engleză</option>
+                  <option value="">Detectare automată</option>
+                </select>
+              </label>
+              <div class="field field-compact">
+                <span class="field-label">Filtru vorbire (VAD)</span>
+                <label class="check-line"><input type="checkbox" id="subVad" checked /> ignoră muzica fără voce (recomandat)</label>
+              </div>
+            </div>
+            <label class="check-line subtitle-show-all"><input type="checkbox" id="subShowAll" /> Arată și fonturile fără toate diacriticele românești</label>
+          </details>
+
+          <div class="subtitle-actions">
+            <button class="btn btn-ghost" id="subGenerateBtn" type="button">Generează subtitrările</button>
+            <label class="check-line subtitle-burn"><input type="checkbox" id="subBurn" checked /> Arde subtitrările în randare</label>
+            <span class="sub-progress" id="subProgress" role="status"></span>
+          </div>
+
+          <div class="warnings hidden" id="subWarnings"></div>
+
+          <div class="subtitle-result hidden" id="subResult">
+            <p class="sub-summary" id="subSummary"></p>
+            <div class="sub-links">
+              <a class="mini-button mini-text" id="subDownloadAss" href="#" download>Descarcă ASS (karaoke)</a>
+              <a class="mini-button mini-text" id="subDownloadSrt" href="#" download>Descarcă SRT</a>
+              <span class="sub-preview-note" id="subPreviewNote"></span>
+            </div>
+            <div class="sub-cues" id="subCues"></div>
+          </div>
+        </div>
+
         <div class="card replan-card">
           <div>
             <p class="card-kicker">AJUSTEAZĂ</p>
@@ -392,6 +557,283 @@
             <div class="verify-list" id="verifyChecks"></div>
             <p class="verify-summary" id="verifySummary"></p>
           </div>
+        </div>
+      </section>
+      <!-- ═══ FINAL VIDEO · subtitrări fără timeline ═══════════════ -->
+      <section class="panel hidden" id="panelFinal">
+        <header class="panel-head">
+          <div>
+            <p class="kicker"><span class="kicker-dot"></span> VIDEO FINAL · FĂRĂ TIMELINE</p>
+            <h1>Editat în Premiere,<br /><span class="gold">subtitrat pe voce.</span></h1>
+            <p class="lede">Adu videoul final editat (ex. <code>colindatori-sc-96 final.mp4</code>). FramaFlux transcrie local vocea, aliniază textul tău corectat cuvânt cu cuvânt și arde subtitrările karaoke într-un MP4 nou. Sursa rămâne neatinsă.</p>
+          </div>
+          <div class="hero-badge" aria-hidden="true">
+            <span>FĂRĂ TIMELINE</span>
+            <strong>0<span>lei</span></strong>
+            <small>local · fără cloud</small>
+          </div>
+        </header>
+
+        <div class="final-flow">
+          <!-- Pasul 01 -->
+          <section class="card final-card" id="finalCard1">
+            <div class="card-head">
+              <div>
+                <p class="card-kicker">PASUL 01 · VIDEOUL FINAL</p>
+                <h2>Alege videoul editat</h2>
+              </div>
+              <div class="segmented" role="tablist" aria-label="Sursa videoului final">
+                <button class="seg-btn is-active" id="finalTabLocal" type="button" role="tab" aria-selected="true">Cale locală</button>
+                <button class="seg-btn" id="finalTabUpload" type="button" role="tab" aria-selected="false">Încarcă</button>
+              </div>
+            </div>
+
+            <div id="finalSourceLocal" class="source-mode">
+              <label class="field">
+                <span class="field-label">Videoul final (cale pe acest calculator)</span>
+                <input id="finalVideoPath" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Users\super.man\Documents\Editare Video cu AI\output\colindatori-sc-96 final.mp4" />
+                <span class="field-hint">MP4, MOV, MKV, WEBM, AVI. Fișierul nu este modificat niciodată; rezultatul iese într-un fișier nou.</span>
+              </label>
+            </div>
+
+            <div id="finalSourceUpload" class="source-mode hidden">
+              <div class="dropzone dropzone-small" id="finalVideoDrop" tabindex="0" role="button" aria-label="Încarcă videoul final">
+                <input id="finalVideoInput" type="file" accept="video/*,.mkv,.m4v,.mov,.avi" hidden />
+                <div class="drop-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 7h6l2 2h8v10H4z"/><path d="M12 13v5M9.5 15.5 12 13l2.5 2.5"/>
+                  </svg>
+                </div>
+                <div>
+                  <p class="drop-title">Trage videoul final aici</p>
+                  <p class="drop-meta" id="finalUploadMeta">sau alege fișierul</p>
+                </div>
+              </div>
+            </div>
+
+            <label class="field">
+              <span class="field-label">Numele final <small>opțional</small></span>
+              <input id="finalName" type="text" maxlength="120" autocomplete="off" placeholder="ex. colindatori-sc-96 final" />
+              <span class="field-hint" id="finalNameHint">Din <code>colindatori-sc-96BT.mp4</code> se propune <strong>colindatori-sc-96 final</strong> → fișierele derivate ies ca <code>colindatori-sc-96 final_subtitrari.mp4</code>, <code>.ass</code>, <code>.srt</code> și <code>.json</code>.</span>
+            </label>
+
+            <div class="final-actions">
+              <button class="btn btn-gold" id="finalCreateBtn" type="button">Pregătește videoul <span aria-hidden="true">→</span></button>
+              <span class="sub-progress" id="finalCreateStatus" role="status"></span>
+            </div>
+            <div class="final-video-info hidden" id="finalVideoInfo"></div>
+          </section>
+
+          <!-- Pasul 02 -->
+          <section class="card final-card is-locked" id="finalCard2">
+            <div class="card-head">
+              <div>
+                <p class="card-kicker">PASUL 02 · TEXT &amp; VOCE</p>
+                <h2>Draft local sau textul tău corectat</h2>
+              </div>
+              <span class="skip-badge" title="Dacă ai deja textul corect, poți sări peste transcriere și trece direct la generarea subtitrărilor.">pas opțional</span>
+            </div>
+            <p class="muted final-lede">FramaFlux poate genera un draft <code>.txt</code> cu ce aude local Whisper. Corectează-l în orice editor sau lipește direct textul corectat. Dacă un coleg a montat deja videoul și ai textul exact, <strong>sari peste transcriere</strong> și treci la Pasul 03.</p>
+
+            <div class="subtitle-grid">
+              <label class="field">
+                <span class="field-label">Model Whisper <small>local</small></span>
+                <select id="finalModel">
+                  <option value="medium" selected>medium · precis (recomandat, mai lent pe CPU)</option>
+                  <option value="small">small · echilibrat</option>
+                  <option value="base">base · rapid, mai puțin precis</option>
+                  <option value="tiny">tiny · foarte rapid, doar teste</option>
+                  <option value="large-v3">large-v3 · cel mai precis, foarte lent pe CPU</option>
+                  <option value="large-v3-turbo">large-v3-turbo · precis, lent</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Limba vorbită</span>
+                <select id="finalLanguage">
+                  <option value="ro" selected>Română</option>
+                  <option value="en">Engleză</option>
+                  <option value="fr">Franceză</option>
+                  <option value="de">Germană</option>
+                  <option value="es">Spaniolă</option>
+                  <option value="it">Italiană</option>
+                  <option value="pt">Portugheză</option>
+                  <option value="nl">Neerlandeză</option>
+                  <option value="hu">Maghiară</option>
+                  <option value="auto">Detectare automată</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="final-actions">
+              <button class="btn btn-ghost" id="finalTranscribeBtn" type="button">Generează draftul textului (local)</button>
+              <a id="finalDraftTxt" class="mini-button mini-text hidden" href="#" download>Descarcă draftul .txt</a>
+              <label class="check-line final-vad"><input type="checkbox" id="finalVad" checked /> ignoră muzica fără voce (VAD)</label>
+              <span class="sub-progress" id="finalTranscribeProgress" role="status"></span>
+            </div>
+            <div class="warnings hidden" id="finalTextWarnings"></div>
+
+            <label class="field final-text-field">
+              <span class="field-label">Textul exact care se aude în video <small>edițiabil</small></span>
+              <textarea id="finalText" rows="7" spellcheck="true" placeholder="Lipește aici textul corectat sau generează mai întâi un draft local..."></textarea>
+              <span class="field-hint" id="finalTextMeta">0 cuvinte</span>
+            </label>
+
+            <div class="final-actions">
+              <button class="btn btn-gold" id="finalSaveTextBtn" type="button">Salvează textul</button>
+              <button class="mini-button mini-text" id="finalLoadTextBtn" type="button">Încarcă fișier .txt/.md</button>
+              <input id="finalTextFile" type="file" accept=".txt,.md,text/plain" hidden />
+              <span class="sub-progress" id="finalTextStatus" role="status"></span>
+            </div>
+            <div class="sub-cues hidden" id="finalDraftCues"></div>
+          </section>
+
+          <!-- Pasul 03 -->
+          <section class="card final-card is-locked" id="finalCard3">
+            <div class="card-head subtitles-head">
+              <div>
+                <p class="card-kicker">PASUL 03 · STIL &amp; RANDARE</p>
+                <h2>Subtitrări karaoke în MP4 nou</h2>
+                <p class="muted subtitles-lede">Fonturile sunt verificate pentru diacriticele românești (ă â î ș ț). Alege culoarea de bază și culoarea cuvântului rostit, apoi arde subtitrările peste videoul final.</p>
+              </div>
+              <div class="subtitle-preview" id="finalStylePreview" aria-hidden="true">
+                <span class="sub-preview-word" data-preview="hi">Știu</span>
+                <span class="sub-preview-word" data-preview="base">că</span>
+                <span class="sub-preview-word" data-preview="base">în</span>
+                <span class="sub-preview-word" data-preview="base">țară</span>
+                <span class="sub-preview-word" data-preview="base">e</span>
+                <span class="sub-preview-word" data-preview="base">Crăciun</span>
+              </div>
+            </div>
+
+            <div class="subtitle-grid">
+              <label class="field">
+                <span class="field-label">Fontul subtitrărilor</span>
+                <select id="finalFont"><option value="">Se încarcă fonturile...</option></select>
+                <span class="field-hint" id="finalFontHint">✓ = are toate diacriticele românești (ă â î ș ț și majuscule).</span>
+              </label>
+              <label class="field">
+                <span class="field-label">Cum se schimbă culoarea</span>
+                <select id="finalMode">
+                  <option value="jump" selected>Karaoke clasic — cuvântul rostit se colorează și rămâne colorat</option>
+                  <option value="sweep">Umplere lină — culoarea curge prin cuvântul rostit</option>
+                  <option value="active">Doar cuvântul rostit — se colorează, apoi revine</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="subtitle-grid subtitle-grid-colors">
+              <div class="field field-color">
+                <span class="field-label">Culoarea de bază</span>
+                <div class="color-control">
+                  <input type="color" id="finalColor" value="#ffffff" aria-label="Culoarea de bază" />
+                  <input type="text" id="finalColorHex" value="#FFFFFF" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Culoarea de bază (hex)" />
+                </div>
+              </div>
+              <div class="field field-color">
+                <span class="field-label">Culoarea cuvântului rostit</span>
+                <div class="color-control">
+                  <input type="color" id="finalHighlight" value="#ffd24a" aria-label="Culoarea cuvântului rostit" />
+                  <input type="text" id="finalHighlightHex" value="#FFD24A" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Culoarea cuvântului rostit (hex)" />
+                </div>
+              </div>
+              <label class="field field-compact">
+                <span class="field-label">Mărime font <small>px</small></span>
+                <div class="input-unit">
+                  <input id="finalSize" type="number" min="24" max="160" step="2" value="62" />
+                  <span>px</span>
+                </div>
+              </label>
+              <label class="field field-compact">
+                <span class="field-label">Poziția</span>
+                <select id="finalPosition">
+                  <option value="bottom" selected>Jos</option>
+                  <option value="middle">La mijloc</option>
+                  <option value="top">Sus</option>
+                </select>
+              </label>
+            </div>
+
+            <details class="advanced subtitle-advanced">
+              <summary>Setări avansate subtitrări</summary>
+              <div class="subtitle-grid">
+                <label class="field field-compact">
+                  <span class="field-label">Litere</span>
+                  <select id="finalCase">
+                    <option value="normal" selected>Normale (Știu că...)</option>
+                    <option value="upper">TOATE CU MAJUSCULE (ȘTIU CĂ...)</option>
+                  </select>
+                </label>
+                <label class="field field-compact">
+                  <span class="field-label">Cuvinte pe rând</span>
+                  <div class="input-unit">
+                    <input id="finalMaxWords" type="number" min="1" max="12" value="6" />
+                    <span>cuv.</span>
+                  </div>
+                </label>
+                <label class="field field-compact">
+                  <span class="field-label">Contur <small>px</small></span>
+                  <div class="input-unit">
+                    <input id="finalOutline" type="number" min="0" max="12" step="0.5" value="4" />
+                    <span>px</span>
+                  </div>
+                </label>
+                <label class="field field-compact">
+                  <span class="field-label">Umbră <small>px</small></span>
+                  <div class="input-unit">
+                    <input id="finalShadow" type="number" min="0" max="12" step="0.5" value="2" />
+                    <span>px</span>
+                  </div>
+                </label>
+              </div>
+              <label class="check-line subtitle-show-all"><input type="checkbox" id="finalShowAll" /> Arată și fonturile fără toate diacriticele românești</label>
+            </details>
+
+            <div class="final-actions">
+              <button class="btn btn-gold" id="finalSubsBtn" type="button">Generează subtitrările</button>
+              <span class="sub-progress" id="finalSubsProgress" role="status"></span>
+            </div>
+            <div class="warnings hidden" id="finalSubWarnings"></div>
+
+            <div class="subtitle-result hidden" id="finalSubsResult">
+              <p class="sub-summary" id="finalSubSummary"></p>
+              <div class="sub-links">
+                <a class="mini-button mini-text" id="finalSubAss" href="#" download>Descarcă ASS (karaoke)</a>
+                <a class="mini-button mini-text" id="finalSubSrt" href="#" download>Descarcă SRT</a>
+                <a class="mini-button mini-text" id="finalSubJson" href="#" download>Descarcă JSON</a>
+                <span class="sub-preview-note" id="finalSubNote"></span>
+              </div>
+              <div class="sub-cues" id="finalSubCues"></div>
+            </div>
+
+            <div class="final-render-block" id="finalRenderBlock">
+              <div class="card-head">
+                <div>
+                  <p class="card-kicker">ARDERE</p>
+                  <h2>MP4 nou cu subtitrările arse</h2>
+                </div>
+              </div>
+              <p class="muted final-lede">FFmpeg arde fișierul <code>.ass</code> peste videoul tău și scrie un fișier nou: <code id="finalOutputHint">—_subtitrari.mp4</code>. Videoul sursă rămâne neatins.</p>
+              <div class="final-actions">
+                <button class="btn btn-gold" id="finalRenderBtn" type="button" disabled>Arde subtitrările în MP4 <span aria-hidden="true">→</span></button>
+                <span class="sub-progress" id="finalRenderProgress" role="status"></span>
+              </div>
+              <div class="warnings hidden" id="finalRenderError"></div>
+              <div class="final-result hidden" id="finalRenderResult">
+                <div class="result-grid">
+                  <div class="video-card">
+                    <video id="finalResultVideo" controls playsinline preload="metadata"></video>
+                    <div class="video-badge">FRAMAFLUX · <span id="finalResultDuration">—</span></div>
+                  </div>
+                  <div class="result-side">
+                    <div class="result-stats" id="finalResultStats"></div>
+                    <a class="btn btn-gold btn-wide" id="finalDownloadBtn" href="#" download>Descarcă MP4 <span aria-hidden="true">↓</span></a>
+                    <button class="btn btn-ghost btn-wide" id="finalResetBtn" type="button">Alt video final</button>
+                    <p class="output-path" id="finalOutputPath"></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
     </section>

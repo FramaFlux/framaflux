@@ -20,6 +20,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from framaflux.studio import server as studio_server
+from framaflux.subtitles import normalize_style, write_subtitle_files
 
 SETTINGS = {
     "name": "Studio Test",
@@ -71,7 +72,7 @@ def _fake_beats(music: str | Path) -> dict:
     }
 
 
-def _fake_render(plan: dict, out_path: str | Path | None = None) -> dict:
+def _fake_render(plan: dict, out_path: str | Path | None = None, subtitles=None) -> dict:
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 2048)
@@ -82,6 +83,7 @@ def _fake_render(plan: dict, out_path: str | Path | None = None) -> dict:
         "frames": int(plan["timeline"]["end_frame"]),
         "size_bytes": out.stat().st_size,
         "loudness_trace": [-14.0],
+        "subtitles": str(subtitles) if subtitles else None,
     }
 
 
@@ -507,3 +509,292 @@ def test_render_interrupted_by_restart_is_marked_error(tmp_path: Path) -> None:
         assert project["status"] == "error"
         assert "întreruptă" in project["error"]
         assert project["progress"] is None
+
+
+def test_fonts_catalog_lists_romanian_diacritics_coverage(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_fonts = [
+        {
+            "family": "Georgia",
+            "file": "georgia.ttf",
+            "path": "C:/Windows/Fonts/georgia.ttf",
+            "diacritics": True,
+            "styles": ["Bold", "Regular"],
+            "source": "system",
+        },
+        {
+            "family": "Font Sărac",
+            "file": "poor.ttf",
+            "path": "C:/Windows/Fonts/poor.ttf",
+            "diacritics": False,
+            "styles": ["Regular"],
+            "source": "project",
+        },
+        {
+            "family": "Fără Verificare",
+            "file": "unknown.ttf",
+            "path": "C:/Windows/Fonts/unknown.ttf",
+            "diacritics": None,
+            "styles": ["Regular"],
+            "source": "system",
+        },
+    ]
+    monkeypatch.setattr(studio_server, "list_fonts", lambda refresh=False: fake_fonts)
+    response = client.get("/api/fonts")
+    assert response.status_code == 200
+    payload = response.json()
+    families = {item["family"]: item for item in payload["fonts"]}
+    assert families["Georgia"]["diacritics"] is True
+    assert families["Font Sărac"]["diacritics"] is False
+    assert families["Fără Verificare"]["diacritics"] is None
+    # Server-local paths are not part of the API contract.
+    assert "path" not in families["Georgia"] and "file" not in families["Georgia"]
+    assert payload["default"] == "Georgia"  # Arial is not in this fake catalog
+    assert payload["style"]["highlight"] == "#FFD24A"
+    assert "ă" in payload["sample"] and "ț" in payload["sample"]
+
+
+def _fake_subtitle_builder(calls: list[dict] | None = None):
+    cues = [
+        {
+            "start": 0.42,
+            "end": 1.8,
+            "text": "Salut lume",
+            "words": [
+                {"start": 0.5, "end": 1.0, "text": "Salut"},
+                {"start": 1.05, "end": 1.45, "text": "lume"},
+            ],
+            "segment": 1,
+            "clip": "clip1.mp4",
+        }
+    ]
+
+    def fake_build(plan: dict, **kwargs):
+        if calls is not None:
+            calls.append(kwargs)
+        progress = kwargs.get("progress")
+        if progress:
+            progress("transcribe", 1, 2, "clip1.mp4")
+        style = normalize_style(kwargs.get("style"))
+        stats = {
+            "source": kwargs.get("source", "clips"),
+            "model": kwargs.get("model", "small"),
+            "language": kwargs.get("language", "ro"),
+            "device": "cpu",
+            "compute_type": "int8",
+            "vad": kwargs.get("vad", True),
+            "clips_transcribed": 2,
+            "clips_with_speech": 1,
+            "cached_clips": 0,
+            "font": style["font"],
+            "diacritics_checked": True,
+            "cues": len(cues),
+            "words": sum(len(cue["words"]) for cue in cues),
+            "segments": len(plan["segments"]),
+            "segments_with_speech": 1,
+        }
+        paths = write_subtitle_files(
+            plan,
+            cues,
+            style,
+            out=kwargs.get("out"),
+            source=stats["source"],
+            model=stats["model"],
+            language=stats["language"],
+            stats=stats,
+        )
+        return {
+            "paths": {key: str(value) for key, value in paths.items()},
+            "style": style,
+            "cues": cues,
+            "stats": stats,
+            "warnings": [],
+        }
+
+    return fake_build
+
+
+def _wait_project(client: TestClient, project_id: str, *, done_when) -> dict:
+    deadline = time.monotonic() + 5.0
+    state: dict = {}
+    while time.monotonic() < deadline:
+        state = client.get(f"/api/projects/{project_id}").json()
+        if done_when(state):
+            return state
+        time.sleep(0.02)
+    return state
+
+
+def test_subtitles_generate_download_and_render_burns_ass(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, music = _make_sources(tmp_path)
+    created = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    assert created.status_code == 200, created.text
+    project = created.json()
+    project_id = project["id"]
+    assert project["subtitles"] is None
+
+    calls: list[dict] = []
+    monkeypatch.setattr(studio_server, "build_subtitles", _fake_subtitle_builder(calls))
+    monkeypatch.setattr(
+        studio_server,
+        "prepare_style",
+        lambda style=None, allow_missing_diacritics=False: normalize_style(style),
+    )
+
+    missing = client.get(f"/api/projects/{project_id}/subtitles.ass")
+    assert missing.status_code == 404
+
+    started = client.post(
+        f"/api/projects/{project_id}/subtitles",
+        json={
+            "style": {
+                "font": "Georgia",
+                "color": "#ffffff",
+                "highlight": "#FFD24A",
+                "highlight_mode": "active",
+                "font_size": 54,
+            },
+            "source": "clips",
+            "model": "small",
+            "language": "ro",
+        },
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["subtitles"]["status"] == "running"
+
+    state = _wait_project(
+        client, project_id, done_when=lambda p: (p.get("subtitles") or {}).get("status") != "running"
+    )
+    subs = state["subtitles"]
+    assert subs["status"] == "done", subs
+    assert subs["style"]["font"] == "Georgia"
+    assert subs["style"]["color"] == "#FFFFFF"
+    assert subs["style"]["highlight"] == "#FFD24A"
+    assert subs["style"]["highlight_mode"] == "active"
+    assert subs["cues_total"] == 1 and subs["cues"][0]["text"] == "Salut lume"
+    assert subs["stats"]["font"] == "Georgia"
+    assert subs["ass_url"] == f"/api/projects/{project_id}/subtitles.ass"
+    assert subs["srt_url"].endswith("/subtitles.srt")
+
+    # The job received the normalized style and wrote inside the project folder.
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["style"]["highlight_mode"] == "active"
+    assert call["style"]["highlight"] == "#FFD24A"
+    project_dir = Path(tmp_path / "data" / "projects" / project_id)
+    assert Path(call["out"]) == project_dir / "subtitles"
+    assert Path(call["cache_dir"]) == Path(tmp_path / "data" / ".whisper")
+    assert call["vad"] is True
+
+    ass = client.get(subs["ass_url"])
+    assert ass.status_code == 200
+    assert ass.headers["content-type"].startswith("text/x-ssa")
+    assert 'filename="studio-test_subtitrari.ass"' in ass.headers["content-disposition"]
+    text = ass.text
+    assert "Style: FramaFlux,Georgia,54,&H004AD2FF,&H00FFFFFF" in text
+    assert "Salut" in text and "\\t(" in text  # active mode recolors the spoken word
+    srt = client.get(subs["srt_url"])
+    assert srt.status_code == 200
+    assert "Salut lume" in srt.text
+    assert 'filename="studio-test_subtitrari.srt"' in srt.headers["content-disposition"]
+    sidecar = client.get(subs["json_url"])
+    assert sidecar.status_code == 200
+    assert sidecar.json()["style"]["font"] == "Georgia"
+
+    # Rendering burns the ASS by default once subtitles exist.
+    first_render = client.post(f"/api/projects/{project_id}/render")
+    assert first_render.status_code == 200
+    assert first_render.json()["burn_subtitles"] is True
+    state = _wait_project(client, project_id, done_when=lambda p: p["status"] != "rendering")
+    assert state["status"] == "done", state
+    assert state["result"]["subtitles"] == str(project_dir / "subtitles.ass")
+
+    # ...and a clean render can still be requested explicitly.
+    clean = client.post(f"/api/projects/{project_id}/render", json={"burn_subtitles": False})
+    assert clean.status_code == 200
+    assert clean.json()["burn_subtitles"] is False
+    state = _wait_project(client, project_id, done_when=lambda p: p["status"] != "rendering")
+    assert state["status"] == "done", state
+    assert state["result"]["subtitles"] is None
+
+
+def test_subtitles_errors_running_guard_and_replan_invalidation(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = client.app
+    store = app.state.store
+    folder, music = _make_sources(tmp_path)
+    created = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    project_id = created.json()["id"]
+    monkeypatch.setattr(
+        studio_server,
+        "prepare_style",
+        lambda style=None, allow_missing_diacritics=False: normalize_style(style),
+    )
+    monkeypatch.setattr(studio_server, "build_subtitles", _fake_subtitle_builder())
+
+    bad_color = client.post(
+        f"/api/projects/{project_id}/subtitles", json={"style": {"color": "rox"}}
+    )
+    assert bad_color.status_code == 422
+    assert "Culoare" in bad_color.json()["detail"]
+    bad_mode = client.post(
+        f"/api/projects/{project_id}/subtitles", json={"style": {"highlight_mode": "blink"}}
+    )
+    assert bad_mode.status_code == 422
+    assert client.post("/api/projects/missing/subtitles", json={}).status_code == 404
+
+    started = client.post(f"/api/projects/{project_id}/subtitles", json={})
+    assert started.status_code == 200
+    state = _wait_project(
+        client, project_id, done_when=lambda p: (p.get("subtitles") or {}).get("status") == "done"
+    )
+    assert state["subtitles"]["status"] == "done"
+
+    # While the transcription job runs, render and replan are refused.
+    stored = store.read(project_id)
+    stored["subtitles"]["status"] = "running"
+    store.write(stored)
+    busy_render = client.post(f"/api/projects/{project_id}/render")
+    assert busy_render.status_code == 409
+    assert "Subtitrările se generează" in busy_render.json()["detail"]
+    busy_replan = client.post(
+        f"/api/projects/{project_id}/replan", json={"settings": SETTINGS}
+    )
+    assert busy_replan.status_code == 409
+    again = client.post(f"/api/projects/{project_id}/subtitles", json={})
+    assert again.status_code == 409
+
+    stored = store.read(project_id)
+    stored["subtitles"]["status"] = "done"
+    store.write(stored)
+    project_dir = store.project_dir(project_id)
+    assert (project_dir / "subtitles.ass").is_file()
+
+    # A new plan invalidates the old subtitles and files.
+    replanned = client.post(
+        f"/api/projects/{project_id}/replan",
+        json={"settings": {**SETTINGS, "target_duration": 14}},
+    )
+    assert replanned.status_code == 200, replanned.text
+    assert replanned.json()["subtitles"] is None
+    for name in ("subtitles.ass", "subtitles.srt", "subtitles.json"):
+        assert not (project_dir / name).exists()
+    assert client.get(f"/api/projects/{project_id}/subtitles.ass").status_code == 404
+
+    # A project without a plan cannot generate subtitles.
+    empty = store.create(
+        {"folder": str(folder), "music": str(music)}, studio_server.PlanSettings()
+    )
+    no_plan = client.post(f"/api/projects/{empty['id']}/subtitles", json={})
+    assert no_plan.status_code == 409
+    assert "Planul" in no_plan.json()["detail"]
