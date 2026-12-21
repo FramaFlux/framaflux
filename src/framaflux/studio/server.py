@@ -33,6 +33,16 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..beats import analyze_beats
 from ..config import DEFAULT_CONFIG, load_config
+from ..effects import (
+    DEFAULT_EFFECTS,
+    EFFECT_BEAT_MODES,
+    EFFECT_NAMES,
+    TITLE_POSITIONS,
+    active_effects,
+    build_hyperframes_project,
+    hyperframes_available,
+    normalize_effects,
+)
 from ..errors import FramaFluxError
 from ..final import (
     build_final_subtitles,
@@ -187,6 +197,7 @@ class PlanSettings(BaseModel):
     target_duration: float = Field(default=60.0, gt=1, le=600)
     cut_mode: Literal["music", "fixed"] = "music"
     cut_every_beats: int = Field(default=2, ge=1, le=16)
+    target_clips: int = Field(default=0, ge=0, le=2000)
     order: Literal["chronological", "folder"] = "chronological"
     width: int = Field(default=1920, ge=160, le=7680)
     height: int = Field(default=1080, ge=160, le=4320)
@@ -223,6 +234,12 @@ class SubtitleRequest(BaseModel):
 
 class RenderRequest(BaseModel):
     burn_subtitles: bool = True
+    effects: dict[str, Any] | None = None
+
+
+class EffectsRequest(BaseModel):
+    effects: dict[str, Any] = Field(default_factory=dict)
+    quality: Literal["draft", "looks", "delivery"] = "looks"
 
 
 class FinalProjectRequest(BaseModel):
@@ -334,6 +351,7 @@ class ProjectStore:
             "plan": None,
             "result": None,
             "subtitles": None,
+            "effects": None,
         }
         self.write(project)
         return project
@@ -494,6 +512,7 @@ def _config_from_settings(settings: PlanSettings) -> dict[str, Any]:
             "target_duration": settings.target_duration,
             "cut_mode": settings.cut_mode,
             "cut_every_beats": settings.cut_every_beats,
+            "target_clips": settings.target_clips,
             "order": settings.order,
         }
     )
@@ -545,6 +564,13 @@ def _public_project(project: dict[str, Any]) -> dict[str, Any]:
             "ass_url": f"/api/projects/{project_id}/subtitles.ass",
             "srt_url": f"/api/projects/{project_id}/subtitles.srt",
             "json_url": f"/api/projects/{project_id}/subtitles.json",
+        }
+    effects = project.get("effects")
+    if isinstance(effects, dict) and effects.get("status") == "done":
+        view["effects"] = {
+            **effects,
+            "json_url": f"/api/projects/{project_id}/effects.json",
+            "html_url": f"/api/projects/{project_id}/effects.html",
         }
     return view
 
@@ -913,6 +939,7 @@ def create_app(
             "mode": studio_mode,
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
+            "hyperframes": hyperframes_available(),
             "max_upload_mb": MAX_UPLOAD_MB,
         }
 
@@ -924,6 +951,10 @@ def create_app(
             "max_upload_mb": MAX_UPLOAD_MB,
             "video_extensions": sorted(VIDEO_EXTENSIONS),
             "audio_extensions": sorted(AUDIO_EXTENSIONS),
+            "effects": DEFAULT_EFFECTS,
+            "effect_names": list(EFFECT_NAMES),
+            "effect_beat_modes": list(EFFECT_BEAT_MODES),
+            "effect_title_positions": list(TITLE_POSITIONS),
             "formats": [
                 {"id": "16x9-1080", "label": "16:9 · 1080p", "width": 1920, "height": 1080, "fps": 30},
                 {"id": "16x9-720", "label": "16:9 · 720p", "width": 1280, "height": 720, "fps": 30},
@@ -1141,8 +1172,12 @@ def create_app(
             project["error"] = str(exc)
             store.write(project)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # A new plan invalidates the previous render and its subtitles.
+        # A new plan invalidates the previous render, its subtitles and effects.
         project["subtitles"] = None
+        old_effects = project.get("effects") or {}
+        if old_effects.get("project"):
+            shutil.rmtree(Path(str(old_effects["project"])), ignore_errors=True)
+        project["effects"] = None
         for name in (
             "output.mp4",
             "verify.json",
@@ -1309,28 +1344,59 @@ def create_app(
     def subtitles_json(project_id: str) -> Response:
         return _subtitle_response(project_id, ".json", "application/json; charset=utf-8")
 
-    def _render_job(project_id: str, subtitles: Path | None = None) -> None:
+    def _render_job(
+        project_id: str,
+        subtitles: Path | None = None,
+        effects: dict[str, Any] | None = None,
+    ) -> None:
         try:
             project = store.read(project_id)
-            project["progress"] = (
-                "Randare video cu FFmpeg (subtitrări arse)..."
-                if subtitles is not None
-                else "Randare video cu FFmpeg..."
-            )
+            if effects:
+                project["progress"] = (
+                    "Randare video cu FFmpeg (subtitrări arse) + efecte HyperFrames..."
+                    if subtitles is not None
+                    else "Randare video cu FFmpeg + efecte HyperFrames..."
+                )
+            else:
+                project["progress"] = (
+                    "Randare video cu FFmpeg (subtitrări arse)..."
+                    if subtitles is not None
+                    else "Randare video cu FFmpeg..."
+                )
             store.write(project)
             output = store.project_dir(project_id) / "output.mp4"
-            result = render_plan(project["plan"], output, subtitles=subtitles)
+            if effects:
+                result = render_plan(
+                    project["plan"], output, subtitles=subtitles, effects=effects
+                )
+            else:
+                result = render_plan(project["plan"], output, subtitles=subtitles)
             project["progress"] = "Verificare output..."
             store.write(project)
             report = verify_video(output, project["plan"])
             write_json(store.project_dir(project_id) / "verify.json", report)
+            effect_info = result.get("effects")
             project["result"] = {
                 "output": str(output),
                 "elapsed_seconds": result["elapsed_seconds"],
                 "size_bytes": result["size_bytes"],
                 "report": report,
                 "subtitles": result.get("subtitles"),
+                "effects": (
+                    {key: effect_info.get(key) for key in ("active", "project", "cues")}
+                    if effect_info
+                    else None
+                ),
             }
+            if effect_info and effect_info.get("project"):
+                project["effects"] = {
+                    "status": "done",
+                    "project": effect_info.get("project"),
+                    "active": effect_info.get("active"),
+                    "options": effect_info.get("options"),
+                    "cues": effect_info.get("cues") or [],
+                    "updated_at": _now(),
+                }
             project["status"] = STATUS_DONE if report["ok"] else STATUS_ERROR
             project["progress"] = None
             if not report["ok"]:
@@ -1371,19 +1437,54 @@ def create_app(
             candidate = store.project_dir(project_id) / "subtitles.ass"
             if candidate.is_file():
                 subtitle_file = candidate
+        effects_payload: dict[str, Any] | None = None
+        if payload is not None and payload.effects is not None:
+            try:
+                normalized_effects = normalize_effects(payload.effects)
+            except FramaFluxError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if normalized_effects["enabled"]:
+                if not active_effects(normalized_effects):
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "Niciun efect activat. Activează cel puțin unul dintre: "
+                            "flash, zoom, title."
+                        ),
+                    )
+                if not hyperframes_available():
+                    raise HTTPException(
+                        status_code=503,
+                        detail=(
+                            "HyperFrames CLI nu este disponibil. Instalează Node.js 22.19+ "
+                            "și rulează `npx hyperframes --version`."
+                        ),
+                    )
+                effects_payload = normalized_effects
         project["status"] = STATUS_RENDERING
-        project["progress"] = (
-            "Pornire FFmpeg (cu subtitrări arse)..." if subtitle_file else "Pornire FFmpeg..."
-        )
+        if effects_payload:
+            project["progress"] = (
+                "Pornire FFmpeg (subtitrări arse) + efecte HyperFrames..."
+                if subtitle_file
+                else "Pornire FFmpeg + efecte HyperFrames..."
+            )
+        else:
+            project["progress"] = (
+                "Pornire FFmpeg (cu subtitrări arse)..." if subtitle_file else "Pornire FFmpeg..."
+            )
         project["error"] = None
         project["result"] = None
+        project["effects"] = None
         store.write(project)
-        thread = threading.Thread(target=_render_job, args=(project_id, subtitle_file), daemon=True)
+        thread = threading.Thread(
+            target=_render_job, args=(project_id, subtitle_file, effects_payload), daemon=True
+        )
         thread.start()
         return {
             "id": project_id,
             "status": STATUS_RENDERING,
             "burn_subtitles": subtitle_file is not None,
+            "effects": active_effects(effects_payload) if effects_payload else [],
         }
 
     def _rendered_output(project: dict[str, Any]) -> Path:
@@ -1443,6 +1544,83 @@ def create_app(
             content=xml_text,
             media_type="application/xml; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.post("/api/projects/{project_id}/effects")
+    def generate_effects(
+        project_id: str, payload: EffectsRequest | None = None
+    ) -> dict[str, Any]:
+        """Build the editable HyperFrames project for an already rendered video."""
+        project = store.read(project_id)
+        plan = project.get("plan")
+        if not plan:
+            raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        if project.get("status") == STATUS_RENDERING:
+            raise HTTPException(
+                status_code=409,
+                detail="Randarea este în curs. Așteaptă finalizarea ei înainte de efecte.",
+            )
+        result = project.get("result") or {}
+        base_video = Path(str(result.get("output") or ""))
+        if not base_video.is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Randează întâi videoul (fără efecte) pentru a genera proiectul HyperFrames.",
+            )
+        raw = dict((payload.effects if payload else {}) or {})
+        raw.setdefault("enabled", True)
+        try:
+            normalized = normalize_effects(raw)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not active_effects(normalized):
+            raise HTTPException(
+                status_code=422,
+                detail="Niciun efect activat. Activează cel puțin unul dintre: flash, zoom, title.",
+            )
+        slug = (plan.get("project") or {}).get("slug") or "montaj"
+        directory = store.project_dir(project_id) / f"{slug}_efecte"
+        try:
+            summary = build_hyperframes_project(plan, base_video, directory, normalized)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        project["effects"] = {
+            "status": "done",
+            "project": summary["project"],
+            "active": summary["active"],
+            "options": summary["options"],
+            "cues": summary["cues"],
+            "updated_at": _now(),
+        }
+        store.write(project)
+        return _public_project(project)
+
+    def _effects_file(project_id: str, filename: str) -> Path:
+        project = store.read(project_id)
+        state = project.get("effects") or {}
+        directory = Path(str(state.get("project") or ""))
+        path = directory / filename
+        if state.get("status") != "done" or not path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Proiectul HyperFrames nu a fost generat.",
+            )
+        return path
+
+    @app.get("/api/projects/{project_id}/effects.json")
+    def effects_json(project_id: str) -> Response:
+        path = _effects_file(project_id, "effects.json")
+        return Response(
+            content=path.read_bytes(),
+            media_type="application/json; charset=utf-8",
+        )
+
+    @app.get("/api/projects/{project_id}/effects.html")
+    def effects_html(project_id: str) -> Response:
+        path = _effects_file(project_id, "index.html")
+        return Response(
+            content=path.read_bytes(),
+            media_type="text/html; charset=utf-8",
         )
 
     @app.get("/api/projects/{project_id}/verify")

@@ -34,6 +34,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "framaflux.studio" = ["static/*"]
+"framaflux" = ["hf_assets/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

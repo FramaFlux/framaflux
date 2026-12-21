@@ -366,6 +366,7 @@
       target_duration: num($("#targetDuration").value, 60),
       cut_mode: cut.cut_mode,
       cut_every_beats: cut.cut_every_beats,
+      target_clips: Math.max(0, Math.round(num($("#targetClips").value, 0))),
       order: $("#clipOrder").value,
       width: format.width,
       height: format.height,
@@ -530,12 +531,21 @@
     if (diag.order_used === "chronological") {
       subtitle += " · ordine cronologică după ora filmării";
     }
+    if (plan.clips?.selection_applied && plan.clips?.selected_count < plan.clips?.count) {
+      subtitle += ` · ${plan.clips.selected_count} din ${plan.clips.count} clipuri alese după interes`;
+    }
     $("#planSubtitle").textContent = subtitle;
 
     const spacingValue =
       diag.cut_spacing_min != null && mode === "music"
         ? `${diag.cut_spacing_min}–${diag.cut_spacing_max} bătăi`
         : `${timeline.cut_every_beats ?? 2} bătăi`;
+    const selectedCount = plan.clips?.selected_count;
+    const totalClips = plan.clips?.count;
+    const uniqueClips =
+      selectedCount != null && totalClips != null && selectedCount < totalClips
+        ? `${diag.unique_clips_used ?? 0}/${selectedCount} din ${totalClips}`
+        : `${diag.unique_clips_used ?? 0}/${totalClips ?? "—"}`;
     const stats = [
       ["DURATĂ", fmtDur(timeline.duration), "is-gold"],
       ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—", ""],
@@ -544,7 +554,7 @@
       ["RITM", spacingValue, ""],
       ["INTERES CADRE", diag.average_interest != null ? `${Math.round(diag.average_interest * 100)}%` : "—", ""],
       ["ORDINE", diag.order_used === "chronological" ? "Cronologică" : "Folder", ""],
-      ["CLIPURI UNICE", `${diag.unique_clips_used ?? 0}/${plan.clips?.count ?? "—"}`, ""],
+      ["CLIPURI UNICE", uniqueClips, ""],
     ];
     $("#planStats").innerHTML = stats
       .map(
@@ -598,6 +608,7 @@
 
     const settings = project.settings || {};
     $("#replanTarget").value = settings.target_duration ?? 60;
+    $("#replanClips").value = settings.target_clips ?? 0;
     setCutChoice($("#replanCut"), settings);
     $("#replanOrder").value = settings.order || "chronological";
 
@@ -620,6 +631,7 @@
         target_duration: num($("#replanTarget").value, 60),
         cut_mode: cut.cut_mode,
         cut_every_beats: cut.cut_every_beats,
+        target_clips: Math.max(0, Math.round(num($("#replanClips").value, 0))),
         order: $("#replanOrder").value,
       };
       const project = await postJson(`/api/projects/${encodeURIComponent(state.project.id)}/replan`, {
@@ -810,9 +822,51 @@
     const sub = state.project?.subtitles;
     const burn = $("#subBurn")?.checked;
     const withSubs = Boolean(sub && sub.status === "done" && (sub.stats?.cues || 0) > 0 && burn);
-    btn.innerHTML = withSubs
-      ? 'Randează cu subtitrări <span aria-hidden="true">→</span>'
-      : 'Randează <span aria-hidden="true">→</span>';
+    const withFx = Boolean($("#fxEnabled")?.checked);
+    let label = "Randează";
+    if (withSubs) label += " cu subtitrări";
+    if (withFx) label += withSubs ? " + efecte" : " cu efecte";
+    btn.innerHTML = `${label} <span aria-hidden="true">→</span>`;
+  };
+
+  const effectsFromForm = () => {
+    if (!$("#fxEnabled")?.checked) return null;
+    const flashEnabled = Boolean($("#fxFlash")?.checked);
+    const zoomEnabled = Boolean($("#fxZoom")?.checked);
+    const titleEnabled = Boolean($("#fxTitle")?.checked);
+    return {
+      enabled: true,
+      flash: {
+        enabled: flashEnabled,
+        color: normHex($("#fxFlashColor")?.value || "#FFD24A") || "#FFD24A",
+        intensity: Math.min(1, Math.max(0, num($("#fxFlashIntensity")?.value, 0.55))),
+        duration: 0.16,
+        every_beats: Math.max(1, Math.round(num($("#fxFlashEvery")?.value, 4))),
+        max_count: 8,
+        on: "beats",
+      },
+      zoom: {
+        enabled: zoomEnabled,
+        scale: Math.min(2, Math.max(1.01, num($("#fxZoomScale")?.value, 1.08))),
+        duration: 0.32,
+        every_beats: 2,
+        max_count: 12,
+        on: "beats",
+      },
+      title: {
+        enabled: titleEnabled,
+        text: ($("#fxTitleText")?.value || "").trim(),
+        subtitle: "",
+        start: 0,
+        duration: Math.max(0.5, num($("#fxTitleDuration")?.value, 2.5)),
+        position: "center",
+        font: "Playfair Display",
+        font_size: 96,
+        color: "#F5F1E8",
+        accent: "#D4AF37",
+        uppercase: false,
+      },
+    };
   };
 
   const fillCuePreview = (container, noteEl, cues, total, style) => {
@@ -1769,14 +1823,20 @@
       return;
     }
     try {
+      const effects = effectsFromForm();
       const started = await postJson(
         `/api/projects/${encodeURIComponent(state.project.id)}/render`,
-        { burn_subtitles: $("#subBurn").checked }
+        { burn_subtitles: $("#subBurn").checked, effects }
       );
       state.project.status = "rendering";
       state.project.result = null;
+      const withEffects = Boolean(started?.effects?.length);
       showRenderProgress(
-        started?.burn_subtitles
+        started?.burn_subtitles && withEffects
+          ? "Se pregătește randarea cu subtitrări + efecte HyperFrames..."
+          : withEffects
+          ? "Se pregătește randarea cu efecte HyperFrames..."
+          : started?.burn_subtitles
           ? "Se pregătește randarea cu subtitrări arse..."
           : "Se pregătește randarea...",
         12
@@ -2020,6 +2080,7 @@
       $(selector).addEventListener("change", syncSubtitlePreview);
     });
     $("#subBurn").addEventListener("change", updateRenderButton);
+    $("#fxEnabled")?.addEventListener("change", updateRenderButton);
     wireColorPair("#subColor", "#subColorHex");
     wireColorPair("#subHighlight", "#subHighlightHex");
     $("#backToSourceBtn").addEventListener("click", resetToSource);

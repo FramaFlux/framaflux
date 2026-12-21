@@ -146,6 +146,12 @@ def build_plan_report(
         rhythm += f" · {spacing}"
     add(f"| Ritm tăieturi | {_cell(rhythm)} |")
     add(f"| Ordine clipuri | {_cell(_order_text(diag, clips))} |")
+    selected = int(clips.get("selected_count", clip_count))
+    if selected < clip_count and clips.get("selection_applied"):
+        add(
+            f"| Selecție clipuri | {selected} din {clip_count} cele mai potrivite "
+            f"(interes), păstrate în ordinea aleasă |"
+        )
 
     interest = diag.get("average_interest")
     interest_text = (

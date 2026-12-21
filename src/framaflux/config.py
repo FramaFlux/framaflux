@@ -21,6 +21,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "target_duration": 60.0,
         "cut_mode": "music",
         "cut_every_beats": 2,
+        "target_clips": 0,
         "order": "chronological",
         "min_clip_seconds": 0.5,
         "max_clip_seconds": 5.0,
@@ -42,6 +43,40 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "premiere": {
         "enabled": False,
         "format": "xmeml",
+    },
+    "effects": {
+        "enabled": False,
+        "flash": {
+            "enabled": True,
+            "color": "#FFD24A",
+            "intensity": 0.55,
+            "duration": 0.16,
+            "every_beats": 4,
+            "max_count": 8,
+            "on": "beats",
+        },
+        "zoom": {
+            "enabled": True,
+            "scale": 1.08,
+            "duration": 0.32,
+            "every_beats": 2,
+            "max_count": 12,
+            "on": "beats",
+        },
+        "title": {
+            "enabled": True,
+            "text": "",
+            "subtitle": "",
+            "start": 0.0,
+            "beat": None,
+            "duration": 2.5,
+            "position": "center",
+            "font": "Playfair Display",
+            "font_size": 96,
+            "color": "#F5F1E8",
+            "accent": "#D4AF37",
+            "uppercase": False,
+        },
     },
 }
 

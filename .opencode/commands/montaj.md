@@ -10,6 +10,7 @@ Din argumente extrage natural, fără să inventezi:
 - folderul cu clipuri (obligatoriu; dacă lipsește, întreabă-mă);
 - piesa audio (`--music`; dacă lipsește, folosește singura piesă din folder sau întreabă-mă);
 - durata țintă (`--target`, implicit 60 s);
+- numărul de clipuri folosite (`--clips N`, opțional; ex. `65` din 132 de cadre, păstrate în ordinea filmării; 0 sau lipsă = automat);
 - ritmul tăieturilor: automat după muzică (implicit) sau fix (`--cut-mode fixed` / `--every N` bătăi);
 - ordinea clipurilor: cronologică după ora filmării (implicit) sau cea din folder (`--order folder`);
 - numele proiectului (`--name`), dacă l-am spus.

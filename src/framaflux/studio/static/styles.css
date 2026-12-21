@@ -1357,3 +1357,24 @@ h1 {
   .final-actions { align-items: flex-start; flex-direction: column; }
   .final-actions .btn { width: 100%; }
 }
+
+/* ── Effects & titles (HyperFrames, E5) ─────────────────────────────────── */
+
+.effects-card .card-head { align-items: flex-start; gap: 18px; }
+.effects-enable { white-space: nowrap; font-size: 12.5px; color: var(--cream); }
+.effects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px 18px;
+  margin-top: 16px;
+  align-items: end;
+}
+.effects-grid .check-line { min-height: 42px; align-items: center; }
+.effects-grid .field { margin: 0; }
+.effects-card .field-hint { margin-top: 14px; }
+.effects-card .field-hint code { font-family: var(--mono); font-size: 11px; color: var(--gold-pale); }
+
+@media (max-width: 680px) {
+  .effects-card .card-head { flex-direction: column; }
+  .effects-grid { grid-template-columns: 1fr; }
+}

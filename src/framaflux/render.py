@@ -338,19 +338,11 @@ def conform_loudness(out_path: str | Path, plan: dict[str, Any], max_attempts: i
     return measurements
 
 
-def render_plan(
+def _render_plan_ffmpeg(
     plan: dict[str, Any],
-    out_path: str | Path | None = None,
+    target: Path,
     subtitles: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Render the plan. Returns output path, elapsed seconds and command length."""
-    if out_path:
-        target = Path(out_path)
-    else:
-        target = default_output_path(plan)
-        if subtitles:
-            # Keep the clean render intact when burning subtitles.
-            target = target.with_name(target.stem + "_subtitrari" + target.suffix)
     target.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_render_command(plan, target, subtitles=subtitles)
 
@@ -392,6 +384,85 @@ def render_plan(
         "size_bytes": target.stat().st_size,
         "loudness_trace": loudness_trace,
         "subtitles": str(subtitles) if subtitles else None,
+    }
+
+
+def render_plan(
+    plan: dict[str, Any],
+    out_path: str | Path | None = None,
+    subtitles: str | Path | None = None,
+    effects: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Render the plan. Returns output path, elapsed seconds and command length.
+
+    With ``effects`` enabled, the clean (or subtitled) base video is rendered
+    first, then the beat-synced HyperFrames effects and title are applied and
+    the base audio is muxed back. The default output name gets ``_efecte``
+    appended (after ``_subtitrari`` when subtitles are also burned).
+    """
+    from .effects import active_effects, apply_effects, normalize_effects
+
+    normalized_effects = normalize_effects(effects) if effects is not None else None
+    effects_active = bool(
+        normalized_effects
+        and normalized_effects["enabled"]
+        and active_effects(normalized_effects)
+    )
+
+    if out_path:
+        target = Path(out_path)
+    else:
+        target = default_output_path(plan)
+        stem = target.stem
+        if subtitles:
+            # Keep the clean render intact when burning subtitles.
+            stem += "_subtitrari"
+        if effects_active:
+            stem += "_efecte"
+        target = target.with_name(stem + target.suffix)
+
+    if not effects_active:
+        return _render_plan_ffmpeg(plan, target, subtitles=subtitles)
+
+    started = time.perf_counter()
+    base = target.with_name(target.stem + ".base" + target.suffix)
+    base_result = _render_plan_ffmpeg(plan, base, subtitles=subtitles)
+    slug = (plan.get("project") or {}).get("slug") or "montaj"
+    project_dir = target.parent / f"{slug}_efecte"
+    try:
+        with_effects = apply_effects(
+            plan,
+            base,
+            target,
+            project_dir=project_dir,
+            options=normalized_effects,
+        )
+    finally:
+        if base.exists():
+            base.unlink()
+        base_log = base.with_name(base.name + ".ffmpeg.log")
+        if base_log.exists():
+            base_log.unlink()
+
+    return {
+        **base_result,
+        "output": str(target),
+        "elapsed_seconds": round(time.perf_counter() - started, 2),
+        "size_bytes": target.stat().st_size,
+        "effects": {
+            key: with_effects.get(key)
+            for key in (
+                "version",
+                "project",
+                "index",
+                "output",
+                "active",
+                "options",
+                "cues",
+                "elapsed_seconds",
+                "size_bytes",
+            )
+        },
     }
 
 

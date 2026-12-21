@@ -6,6 +6,7 @@ is the single source of truth for rendering, verification and NLE export.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 import re
@@ -169,6 +170,150 @@ def _clip_in_point(
     return int(chosen_frame), clip_frames, round(float(chosen_score), 4)
 
 
+def _normalize_target_clips(value: Any) -> int:
+    """Validate the optional target clip count (0 or None means automatic)."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise FramaFluxError(
+            "Numărul țintă de clipuri trebuie să fie un întreg pozitiv (0 = automat)."
+        )
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise FramaFluxError(
+            "Numărul țintă de clipuri trebuie să fie un întreg pozitiv (0 = automat)."
+        ) from exc
+    if not math.isfinite(number) or not number.is_integer() or number < 0:
+        raise FramaFluxError(
+            "Numărul țintă de clipuri trebuie să fie un întreg pozitiv (0 = automat)."
+        )
+    return int(number)
+
+
+def _shortest_beat_span(beats: list[float], min_gap: float) -> float | None:
+    """Shortest beat-to-beat gap that still satisfies the minimum segment length."""
+    shortest: float | None = None
+    right = 1
+    for left in range(len(beats)):
+        if right <= left:
+            right = left + 1
+        while right < len(beats) and beats[right] - beats[left] < min_gap - 1e-9:
+            right += 1
+        if right >= len(beats):
+            break
+        span = beats[right] - beats[left]
+        if shortest is None or span < shortest:
+            shortest = span
+    return shortest
+
+
+def _clip_suitability(clip: dict[str, Any], seconds: float, fps: int) -> float | None:
+    """Best interest score of a clip for a typical segment window, if analyzed."""
+    highlights = clip.get("highlights")
+    if not isinstance(highlights, dict) or not highlights.get("scores"):
+        return None
+    clip_frames = math.floor(float(clip["duration"]) * fps + 1e-6)
+    if clip_frames <= 0:
+        return None
+    needed = max(1, min(clip_frames, round(max(seconds, 0.0) * fps)))
+    try:
+        _in_frame, _clip_frames, score = _clip_in_point(clip, needed, 0, fps)
+    except FramaFluxError:
+        return None
+    if score is not None:
+        return float(score)
+    try:
+        peak = float(highlights.get("max_score") or 0.0)
+        mean = float(highlights.get("mean_score") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    return 0.7 * peak + 0.3 * mean
+
+
+def _select_clips(
+    clips: list[dict[str, Any]],
+    target_clips: int,
+    typical_seconds: float,
+    min_span: float,
+    fps: int,
+    warnings: list[str],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Keep the most suitable target_clips clips in their existing order.
+
+    Clips are ranked by the best interest score of a typical segment window;
+    ties keep chronological/folder order. Clips too short to host the smallest
+    valid segment are skipped. Clips without an interest analysis fill the
+    selection last (in order) only when there are not enough analyzed clips.
+    """
+    total = len(clips)
+    requested = min(target_clips, total)
+    if target_clips > total:
+        warnings.append(
+            f"Ai cerut {target_clips} clipuri, dar sursa are {total}; "
+            f"folosesc toate cele {total}."
+        )
+    if requested <= 0:
+        return list(clips), False
+
+    eligible = [
+        index
+        for index, clip in enumerate(clips)
+        if float(clip["duration"]) + 1e-9 >= min_span
+    ]
+    excluded_short = total - len(eligible)
+    if not eligible:
+        warnings.append(
+            f"Niciun clip nu este suficient de lung pentru segmentul minim de "
+            f"{min_span:.2f}s; nu pot aplica selecția celor mai potrivite clipuri."
+        )
+        return list(clips), False
+    if excluded_short == 1:
+        warnings.append(
+            f"1 clip este prea scurt pentru segmentul minim de {min_span:.2f}s "
+            "și nu a fost luat în calcul la selecție."
+        )
+    elif excluded_short:
+        warnings.append(
+            f"{excluded_short} clipuri sunt prea scurte pentru segmentul minim de "
+            f"{min_span:.2f}s și nu au fost luate în calcul la selecție."
+        )
+
+    scored: list[tuple[float, int]] = []
+    unanalyzed: list[int] = []
+    for index in eligible:
+        score = _clip_suitability(clips[index], typical_seconds, fps)
+        if score is None:
+            unanalyzed.append(index)
+        else:
+            scored.append((score, index))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+
+    chosen = [index for _, index in scored[:requested]]
+    missing = requested - len(chosen)
+    if missing > 0 and unanalyzed:
+        fill = unanalyzed[:missing]
+        chosen.extend(fill)
+        if len(fill) == 1:
+            warnings.append(
+                f"1 clip fără analiză de interes a fost păstrat în ordine pentru a "
+                f"completa selecția de {requested}."
+            )
+        else:
+            warnings.append(
+                f"{len(fill)} clipuri fără analiză de interes au fost păstrate în "
+                f"ordine pentru a completa selecția de {requested}."
+            )
+    chosen.sort()
+    selected = [clips[index] for index in chosen]
+    if len(selected) < requested:
+        warnings.append(
+            f"Am putut selecta doar {len(selected)} din {requested} clipuri; "
+            "restul nu sunt utilizabile pentru segmentul minim."
+        )
+    return selected, len(selected) < total
+
+
 def _per_beat(values: Any, indices: list[int]) -> list[float]:
     """Slice an optional per-beat feature list to the valid beat indices."""
     if not isinstance(values, list) or not values:
@@ -280,6 +425,7 @@ def build_plan(
     if stride < 1:
         raise FramaFluxError("Numărul de bătăi între tăieturi trebuie să fie cel puțin 1.")
     order_requested = _normalize_order(timeline_cfg.get("order", "chronological"))
+    target_clips = _normalize_target_clips(timeline_cfg.get("target_clips", 0))
     tolerance = float(timeline_cfg.get("duration_tolerance", 5.0))
     min_clip = float(timeline_cfg.get("min_clip_seconds", 0.5))
     max_clip = float(timeline_cfg.get("max_clip_seconds", 5.0))
@@ -304,7 +450,26 @@ def build_plan(
         warnings.append(
             f"Piesa are {music_duration:.1f}s, sub fereastra țintă de {target:.0f}s."
         )
-    clips, order_used, timed_clips = _order_clips(clips, order_requested, warnings)
+    all_clips, order_used, timed_clips = _order_clips(clips, order_requested, warnings)
+    selection_applied = False
+    clips = all_clips
+    if target_clips > 0:
+        requested = min(target_clips, len(all_clips))
+        typical_seconds = min(max_clip, max(min_clip, target / max(requested, 1)))
+        min_span = min_clip
+        if cut_mode == "music":
+            min_gap_for_selection = max(min_clip, 0.5 * typical_seconds)
+            beat_span = _shortest_beat_span(beats, min_gap_for_selection)
+            if beat_span is not None:
+                min_span = max(min_span, beat_span)
+        clips, selection_applied = _select_clips(
+            all_clips,
+            target_clips,
+            typical_seconds,
+            min_span,
+            fps,
+            warnings,
+        )
     clip_durations = [float(c["duration"]) for c in clips]
 
     i0 = next((i for i, t in enumerate(beats) if t >= min_clip - 1e-9), None)
@@ -444,6 +609,12 @@ def build_plan(
     if not segments:
         raise FramaFluxError("Planul nu conține niciun segment.")
 
+    if selection_applied and cut_mode == "music" and len(segments) != len(clips):
+        warnings.append(
+            f"Planul are {len(segments)} segmente, nu {len(clips)} câte clipuri au "
+            "fost alese; ritmul piesei nu a permis ținta exactă de clipuri."
+        )
+
     cuts = len(segments) - 1
     cuts_on_beat = sum(1 for seg in segments[1:] if seg["on_beat"])
     ratio = (cuts_on_beat / cuts) if cuts else 1.0
@@ -467,7 +638,7 @@ def build_plan(
     spacing = cut_spacing(beats, list(interior_beats), end_index, synthetic_end)
     spacing_info = spacing_summary(spacing)
     interests = [s["source_interest"] for s in segments if s["source_interest"] is not None]
-    highlighted_clips = sum(1 for c in clips if isinstance(c.get("highlights"), dict))
+    highlighted_clips = sum(1 for c in all_clips if isinstance(c.get("highlights"), dict))
     average_interest = round(sum(interests) / len(interests), 4) if interests else None
     saliences = [s["cut_salience"] for s in segments[1:] if s["cut_salience"] is not None]
     average_salience = round(sum(saliences) / len(saliences), 4) if saliences else None
@@ -533,10 +704,15 @@ def build_plan(
             "audio_bitrate": str(render_cfg.get("audio_bitrate", "192k")),
             "audio_rate": int(render_cfg.get("audio_rate", 48000)),
         },
+        "effects": copy.deepcopy(cfg.get("effects") or {}),
         "clips": {
             "folder": scan["folder"],
-            "count": len(clips),
-            "order": [str(c["file"]) for c in clips],
+            "count": len(all_clips),
+            "selected_count": len(clips),
+            "target_clips": target_clips,
+            "selection_applied": selection_applied,
+            "order": [str(c["file"]) for c in all_clips],
+            "selected": [str(c["file"]) for c in clips],
             "highlighted": highlighted_clips,
             "with_recorded_time": timed_clips,
         },
@@ -555,6 +731,10 @@ def build_plan(
             "order_used": order_used,
             "clips_with_recorded_time": timed_clips,
             "highlighted_clips": highlighted_clips,
+            "target_clips": target_clips or None,
+            "selected_clips": len(clips),
+            "available_clips": len(all_clips),
+            "selection_applied": selection_applied,
             "average_interest": average_interest,
             "average_cut_salience": average_salience,
             "unique_clips_used": len(use_counts),
@@ -667,6 +847,14 @@ def print_plan(plan: dict[str, Any], plan_path: str | None = None) -> None:
             f"momentele interesante{interest_text}"
         )
     )
+    if diag.get("target_clips"):
+        selected_text = (
+            f"{diag.get('selected_clips', 0)} din {plan['clips']['count']} clipuri "
+            "alese după interes"
+        )
+        if diag.get("order_used") == "chronological":
+            selected_text += ", păstrate în ordinea filmării"
+        brand.emit("  " + brand.muted("Selecție: ") + brand.cream(selected_text))
     if diag["repeated_uses"]:
         brand.emit(
             "  "

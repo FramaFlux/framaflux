@@ -8,7 +8,7 @@ următoarei etape, nu în mijlocul unei randări.
 - [ ] Alegerea automată a celui mai bun moment din fiecare clip (focus, mișcare).
 - [ ] Excluderi manuale (`exclude.txt`) pentru clipuri nepotrivite.
 - [ ] Mod „vertical 9:16” cu reframing inteligent.
-- [ ] Titluri/hook-uri animate la începutul montajului.
+- [x] Titluri/hook-uri animate la începutul montajului. ✅ E5
 - [x] Subtitrări karaoke cu evidențierea cuvântului rostit. ✅ E4
 - [ ] Detectarea secțiunilor piesei (intro, drop, final) pentru montaj pe faze.
 - [ ] Export pentru DaVinci Resolve și Final Cut Pro.

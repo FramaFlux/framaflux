@@ -215,13 +215,20 @@
               </label>
             </div>
 
-            <label class="field">
-              <span class="field-label">Ordinea clipurilor</span>
-              <select id="clipOrder">
-                <option value="chronological" selected>Cronologică, după ora filmării (recomandat)</option>
-                <option value="folder">Cum sunt în folder</option>
-              </select>
-            </label>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-label">Clipuri folosite</span>
+                <input id="targetClips" type="number" min="0" max="2000" step="1" value="0" />
+                <span class="field-hint">0 = automat. Ex. 60–70: alege cele mai potrivite, în ordinea filmării.</span>
+              </label>
+              <label class="field">
+                <span class="field-label">Ordinea clipurilor</span>
+                <select id="clipOrder">
+                  <option value="chronological" selected>Cronologică, după ora filmării (recomandat)</option>
+                  <option value="folder">Cum sunt în folder</option>
+                </select>
+              </label>
+            </div>
 
             <label class="field">
               <span class="field-label">Format</span>
@@ -466,6 +473,60 @@
           </div>
         </div>
 
+        <div class="card effects-card" id="effectsCard">
+          <div class="card-head">
+            <div>
+              <p class="card-kicker">EFECTE &amp; TITLURI</p>
+              <h2>Efecte pe bătaie cu HyperFrames</h2>
+              <p class="muted">Flash, zoom punch-in și titlu animat la început. Se aplică la randare; proiectul HyperFrames generat rămâne editabil.</p>
+            </div>
+            <label class="check-line effects-enable"><input type="checkbox" id="fxEnabled" /> Aplică la randare</label>
+          </div>
+
+          <div class="effects-grid">
+            <label class="check-line"><input type="checkbox" id="fxFlash" checked /> Flash pe bătaie</label>
+            <label class="check-line"><input type="checkbox" id="fxZoom" checked /> Zoom punch-in pe bătaie</label>
+            <label class="check-line"><input type="checkbox" id="fxTitle" checked /> Titlu la început</label>
+            <label class="field field-compact">
+              <span class="field-label">Textul titlului</span>
+              <input id="fxTitleText" type="text" maxlength="120" autocomplete="off" placeholder="numele proiectului" />
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Durata titlului</span>
+              <div class="input-unit">
+                <input id="fxTitleDuration" type="number" min="0.5" max="10" step="0.5" value="2.5" />
+                <span>sec</span>
+              </div>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Culoarea flash-ului</span>
+              <input id="fxFlashColor" type="color" value="#ffd24a" aria-label="Culoarea flash-ului" />
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Intensitate flash</span>
+              <div class="input-unit">
+                <input id="fxFlashIntensity" type="number" min="0" max="1" step="0.05" value="0.55" />
+                <span>0–1</span>
+              </div>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Zoom</span>
+              <div class="input-unit">
+                <input id="fxZoomScale" type="number" min="1.01" max="2" step="0.01" value="1.08" />
+                <span>×</span>
+              </div>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Flash la fiecare</span>
+              <div class="input-unit">
+                <input id="fxFlashEvery" type="number" min="1" max="32" step="1" value="4" />
+                <span>bătăi</span>
+              </div>
+            </label>
+          </div>
+          <p class="field-hint">Proiectul HyperFrames: <code>index.html</code>, <code>effects.json</code> și <code>assets/base.mp4</code> — poate fi deschis și editat direct cu HyperFrames.</p>
+        </div>
+
         <div class="card replan-card">
           <div>
             <p class="card-kicker">AJUSTEAZĂ</p>
@@ -478,6 +539,13 @@
               <div class="input-unit">
                 <input id="replanTarget" type="number" min="2" max="600" step="1" value="60" />
                 <span>sec</span>
+              </div>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Clipuri folosite</span>
+              <div class="input-unit">
+                <input id="replanClips" type="number" min="0" max="2000" step="1" value="0" />
+                <span>0 = auto</span>
               </div>
             </label>
             <label class="field field-compact">

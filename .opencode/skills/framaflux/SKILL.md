@@ -1,6 +1,6 @@
 ---
 name: FramaFlux
-description: Local-first, beat-synced video montage. Use when the user asks to assemble clips from a folder into a ~60s MP4 on a soundtrack, export a Premiere timeline, add dynamic captions or effects, transcribe a final video locally with an editable draft, align corrected text to speech, burn karaoke subtitles into a new MP4 (source untouched), or run FramaFlux commands such as doctor, scan, beats, plan, report, fonts, transcribe, subtitles, final, burn, render, verify or export-premiere.
+description: Local-first, beat-synced video montage. Use when the user asks to assemble clips from a folder into a ~60s MP4 on a soundtrack, export a Premiere timeline, add dynamic captions or beat-synced effects and titles (HyperFrames), transcribe a final video locally with an editable draft, align corrected text to speech, burn karaoke subtitles into a new MP4 (source untouched), or run FramaFlux commands such as doctor, scan, beats, plan, report, fonts, transcribe, subtitles, final, burn, effects, render, verify or export-premiere.
 ---
 
 # FramaFlux
@@ -45,6 +45,8 @@ framaflux burn "<video>" "<subtitles.ass>"         # burn any ASS into a new MP4
 framaflux subtitles output/<slug>_plan.json         # legacy plan flow: Whisper -> ASS karaoke + SRT + JSON
 framaflux render output/<slug>_plan.json            # MP4 + automatic verify (clean, no captions)
 framaflux render output/<slug>_plan.json --subtitles  # burn-in the generated ASS and verify again
+framaflux effects output/<slug>_plan.json           # HyperFrames effects + title on the beat (E5)
+framaflux render output/<slug>_plan.json --effects  # render, then apply the HyperFrames effects
 framaflux verify output/<slug>_60s.mp4 --plan output/<slug>_plan.json
 framaflux export-premiere output/<slug>_plan.json   # FCP7 XML for Premiere
 ```
@@ -63,22 +65,27 @@ Chat commands (`.opencode/commands/`) run these from natural language:
   soundtrack (`--source music`). On a final video returned from Premiere:
   optional local draft (`transcribe`), align the corrected text to speech, burn
   `<label>_subtitrari.mp4` (source untouched).
+- `/efecte [plan.json] [opțiuni]` — beat-synced effects and titles with
+  HyperFrames (flash, punch-in zoom, animated title); shows the generated
+  project and renders optionally.
 - `/premiere [plan.json]` — export the Premiere FCP7 XML timeline.
 - `/verifica [video.mp4] [plan.json]` — verify a rendered MP4.
 
-The five natural parameters are: **folder** (clip directory), **piesă**
+The natural parameters are: **folder** (clip directory), **piesă**
 (soundtrack path or filename), **durată** (`--target`, default 60 s), **ritm**
-(`--cut-mode music` default, or `fixed` + `--every N` beats) and **ordine**
-(`chronological` by recording time default, or `folder`). The report at
-`output/<slug>_raport.md` is the human-readable companion of the plan JSON
-(summary, per-cut table with reason/salience/beat, rhythm histogram, clip
-order, warnings, next commands).
+(`--cut-mode music` default, or `fixed` + `--every N` beats), **ordine**
+(`chronological` by recording time default, or `folder`) and optionally
+**număr de clipuri** (`--clips N`, default 0 = automatic; e.g. 65 from 132).
+The report at `output/<slug>_raport.md` is the human-readable companion of the
+plan JSON (summary, per-cut table with reason/salience/beat, rhythm histogram,
+clip order, warnings, next commands).
 
 `studio` options: `--port 8765`, `--host 127.0.0.1`, `--no-open`,
 `--data studio_data`, `--mode local|cloud`. The browser UI drives the same
 pipeline through a REST API (`/api/health`, `/api/defaults`, `/api/fonts`,
 `/api/projects`, `/api/uploads`, `/api/projects/{id}/plan|report.md|replan|render|video|download|verify|premiere.xml`,
-`POST /api/projects/{id}/subtitles`, `GET /api/projects/{id}/subtitles.ass|.srt|.json`
+`POST /api/projects/{id}/subtitles`, `GET /api/projects/{id}/subtitles.ass|.srt|.json`,
+`POST /api/projects/{id}/effects`, `GET /api/projects/{id}/effects.json|.html`
 plus the final-video (no timeline) flow: `/api/final/uploads`,
 `/api/final/projects[/{id}]` (GET/POST/PATCH), `POST /api/final/projects/{id}/transcribe|subtitles|render`,
 `GET /api/final/projects/{id}/draft.txt|.srt|.ass|.json`, `/subtitles.ass|.srt|.json`,
@@ -90,12 +97,15 @@ The Studio UI has two workflows: "Montaj pe ritm" (legacy plan flow) and
 
 `plan` options: `--target 60`, `--cut-mode music|fixed` (default `music`),
 `--every N` (fixed-mode spacing, default 2; passing it alone switches to
-`fixed`), `--fade-out 1.5`, `--lufs -14`, `--width 1920`, `--height 1080`,
-`--fps 30`, `--order chronological|folder` (default `chronological`),
-`--name "..."`, `--out output/plan.json`, `--config file.json`.
+`fixed`), `--clips N` (target number of clips, default 0 = all/automatic;
+keeps the most suitable N clips in shooting/selected order), `--fade-out 1.5`,
+`--lufs -14`, `--width 1920`, `--height 1080`, `--fps 30`,
+`--order chronological|folder` (default `chronological`), `--name "..."`,
+`--out output/plan.json`, `--config file.json`.
 `render` options: `-o output/custom.mp4`, `--no-verify`,
 `--subtitles [ASS]` (no value = `output/<slug>_subtitles.ass`; an explicit path
-burns that file; without the flag the render stays clean).
+burns that file; without the flag the render stays clean), `--effects` (apply
+the plan's HyperFrames effects; the default output name gains `_efecte`).
 
 Premiere export (E2):
 
@@ -224,6 +234,55 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused
   (409) while transcription runs and replanning clears subtitles.
 
+Effects and titles (E5) — HyperFrames:
+
+```bash
+framaflux effects <plan.json>                          # project + render output/<slug>_efecte.mp4
+framaflux effects <plan.json> --no-render              # only the editable HyperFrames project
+framaflux effects <plan.json> --video base.mp4 -o out.mp4
+framaflux effects <plan.json> --no-flash --zoom-scale 1.15 \
+  --text "Crăciun fericit" --subtitle "FramaFlux" --title-beat 4 \
+  --flash-on cuts --flash-every 2 --quality draft
+framaflux render <plan.json> --effects                 # render, then apply the plan's effects
+```
+
+- **Cues on the beat grid** — flash, zoom and title are placed from the plan's
+  beat grid (`audio.beats`, energies). `on` picks the moments: `beats`
+  (every N beats), `cuts` (each interior cut) or `accents` (beats above the
+  mean energy). `max_count` caps each effect (0 = no cap); a cue never overlaps
+  the next one of the same effect. The title starts at `--title-start`
+  (default 0) or at `--title-beat <index>`; its text defaults to the project
+  name and supports `{name}`/`{slug}`. Cues carry `beat_index`, `beat_time`,
+  `beat_deviation` and `on_beat`.
+- **Editable HyperFrames project** — `output/<slug>_efecte/` holds `index.html`
+  (root `data-composition-id="main"` with `data-width/height/fps/duration`, a
+  paused GSAP timeline registered in `window.__timelines["main"]`, one
+  `#stage` wrapper with the base video, `#flash`, and `#title` with
+  `data-start`/`data-duration`), `effects.json` (options, cues, paths),
+  `hyperframes.json`, `meta.json` and `assets/base.mp4` + `assets/gsap.min.js`
+  (GSAP is bundled locally, no network). Open it with
+  `npx hyperframes preview` in that folder; render it manually with
+  `npx hyperframes render`.
+- **Rendering** — `hyperframes render --quality looks` renders the picture;
+  FramaFlux muxes the base video's audio back with FFmpeg (so the loudness
+  already verified by FramaFlux is preserved). The base video is re-encoded
+  once with a 1 s keyframe interval so HyperFrames can seek every frame.
+  HyperFrames resolution: `FRAMAFLUX_HYPERFRAMES_BIN`, then an installed
+  `hyperframes` executable, then `npx --yes hyperframes@0.10.59` (first run
+  downloads it; Node.js >= 22.19 required). `--quality draft|looks|delivery`.
+- **Defaults/limits** — flash `#FFD24A`, intensity 0.55, 0.16 s, every 4 beats,
+  max 8; zoom ×1.08, 0.32 s, every 2 beats, max 12; title 2.5 s, centered,
+  Playfair Display 96 px, `#F5F1E8` with `#D4AF37` accent. Ranges are validated
+  (e.g. intensity 0–1, zoom 1.01–2, title duration 0.21–60 s).
+- **Studio** — "Efecte pe bătaie" card in the Plan step (enable for render,
+  flash/zoom/title toggles, title text/duration, flash color/intensity, zoom
+  scale, flash spacing). The render request takes
+  `effects: {enabled, flash, zoom, title}`; `POST /api/projects/{id}/effects`
+  builds the project for an already rendered video and
+  `GET /api/projects/{id}/effects.json|.html` downloads it. Render refuses
+  effects with 422 (invalid/none active) or 503 (HyperFrames missing) and
+  replanning drops the effects project.
+
 ## How the pipeline works
 
 1. `scan` — ffprobe metadata per clip: duration, display resolution (rotation
@@ -290,6 +349,11 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
    (`file://localhost/C:/...`); the original clips are referenced in place.
    Import it in Premiere Pro with File → Import (Ctrl+I) or drag & drop into
    the Project panel.
+8. `effects` — selects flash/zoom/title cues on the plan's beat grid, writes
+   an editable HyperFrames project (`output/<slug>_efecte/`), renders it with
+   the HyperFrames CLI and muxes the base video's audio back. `render
+   --effects` does the base render first (with subtitles if asked), then the
+   same step; the default name gains `_efecte` (after `_subtitrari`).
 
 ## Defaults
 
@@ -300,6 +364,7 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
 | Cut rhythm | `music`: automatic music-driven cuts, ~2–8 beats (fallback `fixed` every 2 beats) |
 | Clip order | `chronological` by recording timestamp; fallback folder order |
 | Highlight windows | best-interest window inside margins (no clip openings/endings) |
+| Clip selection | `target_clips` default 0 = automatic/all; when >0, ranks clips by best interest window for a typical segment, keeps the top N in chronological/selected order, filters clips shorter than the shortest valid beat span (music mode), fills unanalyzed clips last in order, uses each selected clip once when rhythm allows N segments |
 | Segment bounds (plan warnings) | 0.5–5.0 s |
 | Loudness | -14 LUFS (tolerance ±1.5 LU) |
 | Audio fade-out | 1.5 s |
@@ -307,6 +372,7 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
 | Audio output | AAC 192k, 48 kHz, stereo |
 | Premiere export | FCP7 XML (xmeml), Premiere 2019+ (E2) |
 | Subtitles | Whisper `medium`, language `ro`, source `clips`, VAD on, CPU fallback, font `Arial` 62 px bold, base `#FFFFFF`, highlight `#FFD24A`, mode `jump`, bottom, margin 90, max 6 words / 40 chars, uppercase off; final-video labels derived as `<label>_subtitrari.*`, source untouched |
+| Effects (E5) | Off until enabled (`--effects` / Studio checkbox); flash `#FFD24A` 0.55 every 4 beats (max 8), zoom ×1.08 every 2 beats (max 12), title = project name, 2.5 s, center, Playfair Display 96 px; HyperFrames via installed CLI or `npx --yes hyperframes@0.10.59` |
 
 The defaults live in `src/framaflux/config.py` and mirror `config.example.json`.
 Ask before changing them globally; per-run CLI flags are fine.
@@ -324,7 +390,17 @@ Ask before changing them globally; per-run CLI flags are fine.
    wants a uniform grid, use `--cut-mode fixed --every 4` (~2 s segments) or
    `--every 2` (~1 s segments, some clips reused from different highlight
    windows). Use `--order folder` only if the user prefers folder order over
-   recording time (e.g. clips lack capture timestamps).
+   recording time (e.g. clips lack capture timestamps). When the folder has
+   many more clips than fit in the target duration (e.g. 132 clips for ~60 s
+   and the user wants 60–70), pass `--clips 65` (or their number): the plan
+   scores each clip by its best interest window, keeps the top N in shooting
+   order and builds N segments when the music rhythm permits; the rest stay
+   untouched in the folder. Studio exposes the same as "Clipuri folosite"
+   (`target_clips` in `PlanSettings`, also in the Regenera plan card). In the
+   summary, state how many clips were selected from how many and any warnings
+   about clips too short or unanalyzed. Plan diagnostics: `clips.count`
+   (source total), `clips.selected_count`, `clips.selected`,
+   `clips.selection_applied`, `clips.target_clips`.
 4. Show the user the plan summary (duration, BPM, segments, cuts on beat,
    spacing range, average interest, clip order, warnings) and the plan JSON
    path — `framaflux report "<plan>"` writes the Markdown report to
@@ -343,7 +419,10 @@ Ask before changing them globally; per-run CLI flags are fine.
    fails, read the report and report the exact failing check; do not claim
    success.
 6. Offer `framaflux export-premiere "<plan>"` (and Studio's "Export Premiere
-   XML" button) as a separate optional step. Tell the user where the XML was
+   XML" button) as a separate optional step. If the user wants beat-synced
+   effects or a title, run `framaflux effects "<plan>"` (or
+   `framaflux render "<plan>" --effects`) and show the generated HyperFrames
+   project path plus the effect/title summary; `/efecte` handles it from chat. Tell the user where the XML was
    written and that importing it in Premiere Pro (File → Import, Ctrl+I)
    references the
    original clips in place. Note: the MP4 loudness/fade-out are render-only;

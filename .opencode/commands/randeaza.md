@@ -14,5 +14,6 @@ Pași:
 1. Rulează `framaflux render "<plan.json>"` (dacă `framaflux` nu e în PATH, folosește `.venv\Scripts\framaflux.exe`). Verificarea automată pornește după randare.
    - Dacă am cerut subtitrări arse sau argumentele conțin `--subtitrari` (sau `--subtitles`), folosește `framaflux render "<plan.json>" --subtitles`. Dacă nu există deja `output/<nume>_subtitrari.ass`, rulează mai întâi `framaflux subtitles "<plan.json>"` cu fontul și culorile cerute (vezi `/subtitrari`).
    - Fără cerere explicită de subtitrări, randarea rămâne curată (fără text ars).
-2. Raportează: durata randării, calea MP4-ului, dacă subtitrările au fost arse, și rezultatul verificării (x/y verificări, durată, rezoluție, LUFS, câte tăieturi cad pe ritm).
+   - Dacă am cerut efecte (sau argumentele conțin `--efecte`/`--effects`), adaugă `--effects` (flash, zoom, titlu cu HyperFrames, configurabile din planul JSON sau din Studio; vezi `/efecte`). Ieșirea primește sufixul `_efecte`.
+2. Raportează: durata randării, calea MP4-ului, dacă subtitrările au fost arse, dacă efectele HyperFrames au fost aplicate (și unde e proiectul lor editabil), și rezultatul verificării (x/y verificări, durată, rezoluție, LUFS, câte tăieturi cad pe ritm).
 3. Dacă vreo verificare eșuează, spune exact care și ce sugerezi; nu modifica originalele.

@@ -138,6 +138,7 @@ def test_health_defaults_and_static_ui(client: TestClient) -> None:
     assert payload["mode"] == "local"
     assert {fmt["id"] for fmt in payload["formats"]} >= {"16x9-1080", "9x16-1080"}
     assert payload["config"]["timeline"]["target_duration"] == 60.0
+    assert payload["config"]["timeline"]["target_clips"] == 0
 
     page = client.get("/")
     assert page.status_code == 200
@@ -154,6 +155,32 @@ def test_local_project_rejects_missing_paths(client: TestClient, tmp_path: Path)
     )
     assert response.status_code == 400
     assert "nu există" in response.json()["detail"]
+
+
+def test_local_project_target_clips_selects_best_count(client: TestClient, tmp_path: Path) -> None:
+    folder, music = _make_sources(tmp_path, clips=5)
+    settings = {**SETTINGS, "target_clips": 2}
+    response = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": settings},
+    )
+    assert response.status_code == 200, response.text
+    project = response.json()
+    plan = project["plan"]
+    assert project["settings"]["target_clips"] == 2
+    assert plan["clips"]["count"] == 5
+    assert plan["clips"]["selected_count"] == 2
+    assert plan["clips"]["selected"] == ["clip1.mp4", "clip2.mp4"]
+    assert len(plan["segments"]) == 2
+    assert [seg["clip"] for seg in plan["segments"]] == ["clip1.mp4", "clip2.mp4"]
+
+    replanned = client.post(
+        f"/api/projects/{project['id']}/replan",
+        json={"settings": {**SETTINGS, "target_clips": 3}},
+    )
+    assert replanned.status_code == 200, replanned.text
+    assert replanned.json()["plan"]["clips"]["selected_count"] == 3
+    assert len(replanned.json()["plan"]["segments"]) == 3
 
 
 def test_local_music_can_be_omitted_or_given_as_filename(client: TestClient, tmp_path: Path) -> None:
@@ -798,3 +825,150 @@ def test_subtitles_errors_running_guard_and_replan_invalidation(
     no_plan = client.post(f"/api/projects/{empty['id']}/subtitles", json={})
     assert no_plan.status_code == 409
     assert "Planul" in no_plan.json()["detail"]
+
+
+def test_effects_generate_download_and_replan_invalidation(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, music = _make_sources(tmp_path)
+    created = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    assert created.status_code == 200, created.text
+    project_id = created.json()["id"]
+
+    defaults = client.get("/api/defaults").json()
+    assert defaults["effects"]["flash"]["color"] == "#FFD24A"
+    assert defaults["effect_names"] == ["flash", "zoom", "title"]
+    assert "cuts" in defaults["effect_beat_modes"]
+
+    # Effects need a rendered video first.
+    early = client.post(f"/api/projects/{project_id}/effects", json={"effects": {"enabled": True}})
+    assert early.status_code == 409
+    assert "Randeaz" in early.json()["detail"]
+
+    started = client.post(f"/api/projects/{project_id}/render")
+    assert started.status_code == 200
+    state = _wait_project(client, project_id, done_when=lambda p: p["status"] != "rendering")
+    assert state["status"] == "done", state
+
+    def fake_build(plan, base_video, directory, options, **kwargs):
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "index.html").write_text("<html>hf</html>", encoding="utf-8")
+        (directory / "effects.json").write_text('{"cues": []}', encoding="utf-8")
+        return {
+            "project": str(directory),
+            "index": str(directory / "index.html"),
+            "active": ["flash", "zoom", "title"],
+            "options": options,
+            "cues": [],
+        }
+
+    monkeypatch.setattr(studio_server, "build_hyperframes_project", fake_build)
+
+    bad = client.post(f"/api/projects/{project_id}/effects", json={"effects": {"flash": {"color": "rox"}}})
+    assert bad.status_code == 422
+    none_active = client.post(
+        f"/api/projects/{project_id}/effects",
+        json={"effects": {"flash": False, "zoom": False, "title": False}},
+    )
+    assert none_active.status_code == 422
+    assert "Niciun efect" in none_active.json()["detail"]
+
+    generated = client.post(
+        f"/api/projects/{project_id}/effects",
+        json={"effects": {"enabled": True, "title": {"text": "Salut"}}},
+    )
+    assert generated.status_code == 200, generated.text
+    effects = generated.json()["effects"]
+    assert effects["status"] == "done"
+    assert effects["active"] == ["flash", "zoom", "title"]
+    assert effects["json_url"] == f"/api/projects/{project_id}/effects.json"
+    assert effects["html_url"] == f"/api/projects/{project_id}/effects.html"
+
+    sidecar = client.get(effects["json_url"])
+    assert sidecar.status_code == 200
+    assert sidecar.json() == {"cues": []}
+    page = client.get(effects["html_url"])
+    assert page.status_code == 200
+    assert "hf" in page.text
+
+    # A new plan drops the effects project and its files.
+    project_dir = Path(effects["project"])
+    replanned = client.post(
+        f"/api/projects/{project_id}/replan", json={"settings": SETTINGS}
+    )
+    assert replanned.status_code == 200, replanned.text
+    assert replanned.json()["effects"] is None
+    assert not project_dir.exists()
+    assert client.get(effects["json_url"]).status_code == 404
+
+
+def test_render_with_effects_passes_options_and_validates(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, music = _make_sources(tmp_path)
+    created = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    project_id = created.json()["id"]
+    calls: list[dict] = []
+
+    def fake_render(plan, out_path=None, subtitles=None, effects=None):
+        calls.append({"out": str(out_path), "subtitles": subtitles, "effects": effects})
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 128)
+        return {
+            "output": str(out),
+            "elapsed_seconds": 0.5,
+            "segments": len(plan["segments"]),
+            "frames": int(plan["timeline"]["end_frame"]),
+            "size_bytes": out.stat().st_size,
+            "loudness_trace": [-14.0],
+            "subtitles": None,
+            "effects": {
+                "project": str(Path(out_path).parent / "proj"),
+                "active": ["flash", "title"],
+                "options": effects,
+                "cues": [{"effect": "flash", "time": 0.5}],
+            },
+        }
+
+    monkeypatch.setattr(studio_server, "render_plan", fake_render)
+    monkeypatch.setattr(studio_server, "hyperframes_available", lambda: False)
+
+    unavailable = client.post(
+        f"/api/projects/{project_id}/render",
+        json={"burn_subtitles": False, "effects": {"enabled": True}},
+    )
+    assert unavailable.status_code == 503
+    assert "HyperFrames" in unavailable.json()["detail"]
+    assert calls == []
+
+    bad = client.post(
+        f"/api/projects/{project_id}/render",
+        json={"burn_subtitles": False, "effects": {"flash": {"intensity": 7}}},
+    )
+    assert bad.status_code == 422
+
+    monkeypatch.setattr(studio_server, "hyperframes_available", lambda: True)
+    started = client.post(
+        f"/api/projects/{project_id}/render",
+        json={
+            "burn_subtitles": False,
+            "effects": {"enabled": True, "flash": {"every_beats": 2}, "zoom": False},
+        },
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["effects"] == ["flash", "title"]
+    state = _wait_project(client, project_id, done_when=lambda p: p["status"] != "rendering")
+    assert state["status"] == "done", state
+    assert len(calls) == 1
+    assert calls[0]["effects"]["flash"]["every_beats"] == 2
+    assert calls[0]["effects"]["zoom"]["enabled"] is False
+    assert state["result"]["effects"]["active"] == ["flash", "title"]
+    assert state["effects"]["status"] == "done"

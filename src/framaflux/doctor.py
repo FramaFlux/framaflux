@@ -125,6 +125,36 @@ def check_node() -> Check:
     )
 
 
+def check_hyperframes() -> Check:
+    """HyperFrames CLI for effects (E5): installed binary, else npx."""
+    exe = shutil.which("hyperframes")
+    if exe:
+        code, out = _run([exe, "--version"], timeout=60)
+        version = _first_line(out).lstrip("v") or "necunoscut"
+        return Check(
+            "HyperFrames",
+            code == 0,
+            version,
+            required=False,
+            hint="Rulează `hyperframes --version` pentru detalii.",
+        )
+    npx = shutil.which("npx") or shutil.which("npx.cmd")
+    if npx:
+        return Check(
+            "HyperFrames",
+            True,
+            "prin npx (se descarcă la prima rulare)",
+            required=False,
+        )
+    return Check(
+        "HyperFrames",
+        False,
+        "nu a fost găsit",
+        required=False,
+        hint="Necesar pentru efectele E5: instalează Node.js 22.19+ și rulează `npx hyperframes --version`.",
+    )
+
+
 def check_gpu() -> Check:
     exe = shutil.which("nvidia-smi")
     if not exe:
@@ -229,6 +259,7 @@ def run_doctor() -> int:
         check_workspace(),
         check_disk(),
         check_node(),
+        check_hyperframes(),
         check_gpu(),
         *check_packages(),
     ]

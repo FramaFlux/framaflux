@@ -21,9 +21,12 @@
 
 ## Ce este FramaFlux
 
-FramaFlux transformă un folder cu 30–40 de clipuri scurte și o piesă într-un
-montaj de aproximativ **60 de secunde**, cu tăieturi sincronizate pe ritmul
-muzicii. Ritmul tăieturilor este ales din muzică (accente, schimbări de notă și
+FramaFlux transformă un folder cu clipuri scurte (de la 30–40 până la peste 130)
+și o piesă într-un montaj de aproximativ **60 de secunde**, cu tăieturi
+sincronizate pe ritmul muzicii. Când folderul are mai multe cadre decât încap
+într-un minut, poți cere un număr țintă (de exemplu **60–70 din 132**): planul
+alege cele mai potrivite după scorul de interes și le păstrează în ordinea
+filmării. Ritmul tăieturilor este ales din muzică (accente, schimbări de notă și
 energie), fiecare clip intră pe porțiunea lui cea mai interesantă, iar ordinea
 urmează ora reală a filmării. Totul rulează local, originalele rămân neatinse,
 iar rezultatul poate fi predat mai departe în Premiere Pro.
@@ -36,6 +39,11 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   grilă fixă. Modul fix (`--cut-mode fixed --every N`) rămâne disponibil.
 - **Cadre alese** — fiecare clip este analizat, iar planul folosește fereastra
   cea mai interesantă, ferită de începutul și finalul clipului.
+- **Selecție dintr-un folder mare** — câmpul **Clipuri folosite** din Studio (sau
+  `framaflux plan --clips 65`, respectiv `target_clips` în config) păstrează din
+  132 de cadre doar cele mai potrivite 60–70, în ordinea filmării; restul sunt
+  ignorate, fără să fie șterse sau modificate. `0` = automat (toate clipurile,
+  ca înainte).
 - **Ordine cronologică** — clipurile sunt așezate după ora filmării din
   metadate (fallback: ordinea din folder), ca să reflecte povestea reală.
 - **Subtitrări karaoke** — Whisper transcrie local vorbirea, cu timp pe fiecare
@@ -50,9 +58,13 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   programul aliniază cuvintele pe voce și arde subtitrările într-un MP4 **nou**
   (`<nume> final_subtitrari.mp4`), fără să atingă videoul sursă. Pașii sunt
   opționali și pot fi săriți direct.
-- **Controlat din chat** — skill OpenCode + 6 comenzi (`/montaj`, `/planifica`,
-  `/randeaza`, `/subtitrari`, `/premiere`, `/verifica`): planul și raportul lui
-  Markdown sunt arătate înainte de randare.
+- **Efecte și titluri** — flash, zoom punch-in și titlu animat, puse pe bătaie și
+  randate cu HyperFrames (HTML → MP4); proiectul HyperFrames generat rămâne
+  editabil. `framaflux effects <plan.json>`, `framaflux render <plan.json> --effects`
+  sau din Studio, înainte de randare.
+- **Controlat din chat** — skill OpenCode + 7 comenzi (`/montaj`, `/planifica`,
+  `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`): planul și
+  raportul lui Markdown sunt arătate înainte de randare.
 - **Predare profesională** — export FCP7 XML pentru Premiere Pro 2019.
 
 ---
@@ -67,12 +79,13 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E2** | Export timeline Premiere (FCP7 XML) | ✅ Finalizat · import confirmat în Premiere Pro 2019 · piesa pe A1 + sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) |
 | **E3** | Comenzi din chat + raport de plan | ✅ Finalizat · skill OpenCode + 6 comenzi (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/premiere`, `/verifica`) + raport Markdown (`framaflux report`, buton Studio „Raport plan”) |
 | **E4** | Subtitrări karaoke cu Whisper | ✅ Finalizat · transcriere locală cu timp pe cuvânt (`faster-whisper`, implicit `medium`, fallback CPU), transcriitor standalone (`framaflux transcribe`), catalog de fonturi cu verificarea diacriticelor românești (`framaflux fonts`), ASS/SRT/JSON, 3 moduri de evidențiere (`jump`, `sweep`, `active`), flux „video final” cu text corectat aliniat pe voce + MP4 nou (`framaflux final`, `framaflux burn`), burn-in în randarea pe plan și în Studio |
-| **E5** | Efecte și titluri cu HyperFrames | ⚪ Planificat |
+| **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
 
-**Verificat local:** 103 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 130 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
-alegerea automată a ritmului după muzică, selecția cadrelor interesante, ordinea
+alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
+într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
 cronologică după metadate, exportul FCP7 XML pentru Premiere, raportul Markdown
 al planului, subtitrările karaoke cu diacritice (ASS/SRT, validarea fonturilor,
 alinierea textului corectat pe vorbire, burn-in real cu libass) și fluxul complet
@@ -91,6 +104,9 @@ voce (transcriere draft cu `small`, text corectat aliniat 9/9 cuvinte, randare
 `colindatori-sc-96 final_subtitrari.mp4` cu 640×360, sursa rămasă identică
 bit-cu-bit); videoul real `colindatori-sc-96 final` nu era disponibil local la
 implementare, deci pe el trebuie rulat direct în Studio sau CLI.
+Efectele E5 au fost rulate real end-to-end: proiect HyperFrames generat dintr-un
+plan, randat cu `hyperframes render`, sunetul randării de bază remuxat și
+MP4-ul verificat (9/9 verificări, -14.0 LUFS).
 
 **Site public:** <https://framaflux.github.io/framaflux/> · **Repo:** public din 20 dec 2026.
 
@@ -120,18 +136,22 @@ două fluxuri alese din bara de sus:
 Totul rulează pe calculatorul tău; clipurile nu pleacă nicăieri în modul local.
 În pasul **Surse**, lipește folderul cu clipuri; câmpul **Piesa audio** poate
 rămâne gol (se folosește singura piesă audio din folder) sau poți scrie doar
-numele fișierului.
+numele fișierului. La **Reglajele tale**, câmpul **Clipuri folosite** (0 =
+automat) limitează montajul la cele mai potrivite N cadre — de exemplu `65`
+dintr-un folder cu 132 — păstrate în ordinea filmării; același câmp apare și în
+cardul **Regenerează planul**, ca să încerci rapid alt număr fără reîncărcare.
 
 🌐 **Site public:** <https://framaflux.github.io/framaflux/> (GitHub Pages, din `docs/`)
 · 💻 **Cod:** <https://github.com/FramaFlux/framaflux> (public)
 · 🚀 **Cloud planificat:** `framaflux.ro` (aceeași interfață + API)
 
 Interfața este separată complet de motor printr-un API REST (`/api/health`,
-`/api/projects`, `/api/uploads`, `/api/projects/{id}/render`...). Astăzi rulează
+`/api/projects`, `/api/uploads`, `/api/projects/{id}/render`,
+`/api/projects/{id}/effects`...). Astăzi rulează
 local, în browserul tău; aceeași interfață și același API pot fi găzduite
 ulterior pe `framaflux.ro` cu modul `cloud` (doar upload, fără acces la foldere
 de pe server) — fără rescriere. Decizia și pașii sunt în `docs/DECISIONS.md`
-(D016–D028).
+(D016–D030).
 
 | Plan pe bătaie | Randare + verificare |
 |---|---|
@@ -163,7 +183,12 @@ clipuri + muzică
 3. **Plan** — ce clip, ce porțiune și la ce bătaie se taie; tăieturile sunt
    alese automat după muzică (intervale variate 2–8 bătăi), ferestrele din
    clipuri evită începutul/finalul, iar ordinea este cronologică după ora
-   filmării. Plan JSON editabil, cu tăieturi pe grid-ul de cadre.
+   filmării. Dacă setezi **Clipuri folosite** (ex. 65 din 132), planul
+   clasează clipurile după interesul celei mai bune ferestre, le păstrează pe
+   cele mai potrivite (în ordinea filmării) și construiește exact atâtea
+   segmente câte clipuri ai cerut, dacă ritmul piesei permite. Plan JSON
+   editabil, cu tăieturi pe grid-ul de cadre și diagnosticul selecției
+   (`clips.selected`, `selected_count`, `target_clips`).
 4. **Raport** — `framaflux report` scrie `output/<nume>_raport.md`: rezumatul
    planului, tabelul tuturor tăieturilor (clip, in→out, durată, timeline,
    bătaie, motiv, saliență), histograma ritmului, ordinea clipurilor,
@@ -180,7 +205,7 @@ clipuri + muzică
    `<nume> final_subtitrari.ass/.srt/.json`; cu randare (implicit) produce
    `<nume> final_subtitrari.mp4`, lăsând sursa neatinsă. Burn-in-ul folosește
    libass în aceeași trecere FFmpeg.
-6. **Render** — tăiere, scalare/crop 16:9, concatenare, loudnorm în două trepte, fade-out, -14 LUFS; cu `--subtitles`, filtrează imaginea cu ASS-ul karaoke înainte de encodare. Pe videoul final, `framaflux burn <video> <subtitrari.ass>` arde orice ASS într-un MP4 nou.
+6. **Render** — tăiere, scalare/crop 16:9, concatenare, loudnorm în două trepte, fade-out, -14 LUFS; cu `--subtitles`, filtrează imaginea cu ASS-ul karaoke înainte de encodare. Pe videoul final, `framaflux burn <video> <subtitrari.ass>` arde orice ASS într-un MP4 nou. Cu `--effects`, după randarea de bază se aplică efectele HyperFrames (flash, zoom, titlu) pe bătaie, păstrând sunetul randării.
 7. **Verify** — ffprobe + măsurare EBU R128: durată, rezoluție, fps, audio, volum, tăieturi pe bătaie. Pentru videoul final, sursa nu se modifică, iar numele de ieșire derivă din numele final.
 8. **Export** — opțional, timeline FCP7 XML (xmeml) pentru Premiere Pro 2019:
    o pistă video cu cele 40 de segmente pe grid-ul de cadre al planului,
@@ -215,9 +240,11 @@ pip install -e ".[dev,beats,studio,subtitles]"
 framaflux doctor
 ```
 
-`doctor` verifică Python, FFmpeg, ffprobe, libx264, Git, Node.js, GPU și
-pachetele opționale. Tot ce este marcat cu `✗` trebuie rezolvat înainte de
-primul montaj. `librosa` este necesar pentru `plan` și `render`; extra-ul
+`doctor` verifică Python, FFmpeg, ffprobe, libx264, Git, Node.js, HyperFrames,
+GPU și pachetele opționale. Tot ce este marcat cu `✗` trebuie rezolvat înainte de
+primul montaj. HyperFrames (efecte, E5) este un CLI Node: dacă nu e instalat
+global, `framaflux effects` îl rulează prin `npx --yes hyperframes@0.10.59`
+(prima rulare îl descarcă). `librosa` este necesar pentru `plan` și `render`; extra-ul
 `studio` instalează FastAPI + Uvicorn pentru interfața web; extra-ul `subtitles`
 instalează `faster-whisper`, `fonttools` și `numpy` pentru transcriere și
 verificarea diacriticelor. Primul `transcribe`/`final`/`subtitles` descarcă
@@ -246,6 +273,8 @@ framaflux fonts --search Georgia --all
 
 # 3. Construiește planul pe ritm (scan + analiză + EDL JSON)
 framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3"
+#    folder mare? păstrează doar cele mai potrivite 65 din 130 de cadre, în ordinea filmării:
+framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3" --target 60 --clips 65
 
 # 3b. Raportul planului în Markdown (de citit înainte de randare)
 framaflux report output/montaj_plan.json
@@ -263,6 +292,13 @@ framaflux verify output/montaj_60s.mp4 --plan output/montaj_plan.json
 
 # 6. Exportă timeline-ul pentru Adobe Premiere Pro 2019 (FCP7 XML)
 framaflux export-premiere output/montaj_plan.json
+
+# 6b. Efecte și titluri pe bătaie cu HyperFrames (flash, zoom, titlu)
+framaflux effects output/montaj_plan.json
+#    --no-flash / --no-zoom / --no-title · --text "Crăciun fericit" · --flash-every 4
+#    --zoom-scale 1.1 · --flash-on cuts|accents · --quality draft|looks|delivery
+#    doar proiectul HyperFrames, fără randare: --no-render
+#    sau direct la randare: framaflux render output/montaj_plan.json --effects
 
 # 7. Videoul final întors din Premiere: draft local editabil (opțional)
 framaflux transcribe "colindatori-sc-96 final.mp4" -o output/colindatori-sc-96-draft
@@ -301,6 +337,7 @@ Opțiuni utile la `plan`:
 | Opțiune | Implicit | Rol |
 |---|---|---|
 | `--target 60` | 60 s | Durata țintă |
+| `--clips 65` | 0 (automat) | Numărul de clipuri folosite; alege cele mai potrivite după interes, păstrate în ordine. Ex. 60–70 din 132 |
 | `--cut-mode music` | `music` | Ritm automat după muzică (accente, schimbări, energie) |
 | `--cut-mode fixed --every 2` | 2 bătăi | Ritm fix, la fiecare N bătăi (alternativă) |
 | `--order chronological` | `chronological` | Ordine după ora filmării din metadate; fallback `folder` |
@@ -318,8 +355,11 @@ Randarea scrie în `output/` (ignorat de Git) atât MP4-ul, cât și raportul
 > sens muzical (accente, schimbări de notă/ritm, energie) și păstrează fiecare
 > segment între 0,5 și 5 s; ritmul rezultat este variat, nu o grilă fixă. Dacă
 > numărul de segmente depășește numărul de clipuri, planul reia clipurile din
-> porțiuni interesante încă nefolosite. Pentru ritm uniform, folosește
-> `--cut-mode fixed --every 4` (sau doar `--every 4`).
+> porțiuni interesante încă nefolosite. Cu `--clips N`, planul folosește fiecare
+> clip ales o singură dată (dacă ritmul permite N segmente); cadrele prea scurte
+> pentru segmentul minim sunt sărite cu avertisment, iar clipurile fără analiză
+> de interes completează selecția la final, în ordine. Pentru ritm uniform,
+> folosește `--cut-mode fixed --every 4` (sau doar `--every 4`).
 
 ---
 
@@ -334,6 +374,7 @@ Skill-ul local se află în `.opencode/skills/framaflux/SKILL.md`, iar comenzile
 | `/planifica <folder> [piesă] [opțiuni]` | Doar planul + raportul Markdown, fără randare |
 | `/randeaza [plan.json]` | Randează un plan aprobat și arată verificarea (adaugă `--subtitrari` pentru text ars) |
 | `/subtitrari [plan.json \| video.mp4] [font] [culori] [mod] [text]` | Pe un plan: subtitrări karaoke (ASS/SRT) din vorbirea clipurilor sau a piesei. Pe un video final: draft local + text corectat aliniat pe voce + MP4 nou cu subtitrări arse |
+| `/efecte [plan.json] [opțiuni]` | Efecte și titluri pe bătaie cu HyperFrames (flash, zoom, titlu); arată proiectul generat și randează opțional |
 | `/premiere [plan.json]` | Generează timeline-ul FCP7 XML (A1 piesa, A2 sunetul clipurilor pe mute) |
 | `/verifica [video.mp4] [plan.json]` | Verifică un MP4 randat |
 
@@ -348,6 +389,9 @@ Exemple de cereri naturale:
 
 > „Am terminat montajul în Premiere, ți-am pus videoul final în folder. Fă-mi
 > subtitrările cu font Georgia, textul e în `text corectat.txt`.”
+
+> „Am 132 de cadre trase în folder; fă-mi montajul de un minut doar cu cele
+> mai potrivite 65, în ordinea filmării.”
 
 > „Transcrie-mi local videoul acesta și dă-mi draftul .txt să-l corectez.”
 
@@ -369,9 +413,11 @@ framaflux/
 │  ├─ subtitles.py         # stiluri, captions, ASS karaoke / SRT / JSON, transcriere
 │  ├─ final.py             # video final: draft, alinierea textului corectat pe voce, nume derivate
 │  ├─ premiere.py          # export timeline FCP7 XML (xmeml) pentru Premiere Pro
+│  ├─ effects.py           # efecte și titluri pe bătaie: compoziție HyperFrames + randare
+│  ├─ hf_assets/           # GSAP local pentru compozițiile HyperFrames (fără rețea)
 │  └─ studio/              # FramaFlux Studio: FastAPI + static/ (HTML, CSS, JS)
 ├─ .opencode/skills/       # skill-uri locale proiectului
-├─ .opencode/commands/     # comenzile din chat (/montaj, /planifica, /randeaza, /subtitrari, /premiere, /verifica)
+├─ .opencode/commands/     # comenzile din chat (/montaj, /planifica, /randeaza, /subtitrari, /efecte, /premiere, /verifica)
 ├─ assets/                 # banner și identitate vizuală
 ├─ docs/                   # prezentare, brand, decizii, backlog, landing page
 ├─ tests/                  # teste unitare, integrare pipeline + Studio API

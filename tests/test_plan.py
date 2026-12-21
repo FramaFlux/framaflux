@@ -318,6 +318,124 @@ def test_plan_prefers_highlighted_windows_away_from_clip_edges() -> None:
     assert len(set(in_points)) == len(in_points)
 
 
+def make_curve(level: float, frames: int = 24) -> dict:
+    return {
+        "fps": 4.0,
+        "frame_count": frames,
+        "scores": [level] * frames,
+        "max_score": level,
+        "mean_score": level,
+    }
+
+
+def test_target_clips_selects_most_interesting_in_chronological_order() -> None:
+    levels = [0.20, 0.95, 0.30, 0.80, 0.70, 0.10, 0.90, 0.60]
+    recorded = [
+        "2026-12-16T08:00:00Z",
+        "2026-12-16T08:50:00Z",
+        "2026-12-16T08:10:00Z",
+        "2026-12-16T08:20:00Z",
+        "2026-12-16T08:30:00Z",
+        "2026-12-16T08:40:00Z",
+        "2026-12-16T08:05:00Z",
+        "2026-12-16T08:15:00Z",
+    ]
+    scan = make_scan(
+        [6.0] * 8,
+        recorded=recorded,
+        highlights=[make_curve(level) for level in levels],
+    )
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["timeline"].update(
+        {
+            "target_duration": 10.0,
+            "duration_tolerance": 2.0,
+            "order": "chronological",
+            "target_clips": 4,
+            "min_clip_seconds": 0.5,
+            "max_clip_seconds": 5.0,
+        }
+    )
+    plan = build_plan(scan, make_beats(0.5, 30.0), cfg, name="Selecție")
+
+    assert plan["clips"]["count"] == 8
+    assert plan["clips"]["selected_count"] == 4
+    assert plan["clips"]["order"] == [
+        "clip01.mp4",
+        "clip07.mp4",
+        "clip03.mp4",
+        "clip08.mp4",
+        "clip04.mp4",
+        "clip05.mp4",
+        "clip06.mp4",
+        "clip02.mp4",
+    ]
+    expected = ["clip07.mp4", "clip04.mp4", "clip05.mp4", "clip02.mp4"]
+    assert plan["clips"]["selected"] == expected
+    assert [seg["clip"] for seg in plan["segments"]] == expected
+
+    diag = plan["diagnostics"]
+    assert diag["selection_applied"] is True
+    assert diag["target_clips"] == 4
+    assert diag["selected_clips"] == 4
+    assert diag["available_clips"] == 8
+    assert diag["unique_clips_used"] == 4
+    assert diag["repeated_uses"] == 0
+    assert diag["cuts_on_beat"] == diag["cuts"] == 3
+    assert 8.0 <= plan["timeline"]["duration"] <= 12.0
+    assert not any("prea scurte" in warning for warning in diag["warnings"])
+
+
+def test_target_clips_skips_short_clips_and_fills_unanalyzed_last() -> None:
+    scan = make_scan(
+        [6.0, 6.0, 6.0, 0.3, 6.0],
+        highlights=[make_curve(0.3), None, make_curve(0.9), make_curve(1.0), None],
+    )
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["timeline"].update(
+        {
+            "target_duration": 10.0,
+            "duration_tolerance": 2.0,
+            "order": "folder",
+            "target_clips": 3,
+        }
+    )
+    plan = build_plan(scan, make_beats(0.5, 30.0), cfg)
+    assert plan["clips"]["selected"] == ["clip01.mp4", "clip02.mp4", "clip03.mp4"]
+    assert [seg["clip"] for seg in plan["segments"]] == [
+        "clip01.mp4",
+        "clip02.mp4",
+        "clip03.mp4",
+    ]
+    warnings = plan["diagnostics"]["warnings"]
+    assert any("1 clip este prea scurt" in warning for warning in warnings)
+    assert any("1 clip fără analiză de interes" in warning for warning in warnings)
+    assert plan["diagnostics"]["selected_clips"] == 3
+
+
+def test_target_clips_over_source_count_is_capped_with_warning() -> None:
+    scan = make_scan([6.0, 6.0, 6.0], highlights=[make_curve(0.5)] * 3)
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["timeline"].update(
+        {"target_duration": 10.0, "duration_tolerance": 2.0, "order": "folder", "target_clips": 5}
+    )
+    plan = build_plan(scan, make_beats(0.5, 30.0), cfg)
+    assert plan["clips"]["count"] == 3
+    assert plan["clips"]["selected_count"] == 3
+    assert plan["clips"]["selected"] == ["clip01.mp4", "clip02.mp4", "clip03.mp4"]
+    assert any("Ai cerut 5 clipuri" in warning for warning in plan["diagnostics"]["warnings"])
+
+
+def test_invalid_target_clips_is_rejected() -> None:
+    scan = make_scan([6.0, 6.0])
+    beats = make_beats(0.5, 20.0)
+    for invalid in (-1, 1.5, True, "multi"):
+        cfg = base_cfg(target=10.0)
+        cfg["timeline"]["target_clips"] = invalid
+        with pytest.raises(FramaFluxError, match="Numărul țintă de clipuri"):
+            build_plan(scan, beats, cfg)
+
+
 def test_music_mode_respects_each_clip_duration_capacity() -> None:
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["timeline"].update(

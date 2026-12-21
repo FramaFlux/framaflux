@@ -27,6 +27,9 @@ renders/
 *.flac
 *.aac
 
+# ── Loguri locale ─────────────────────────────────────────────
+*.log
+
 # ── Config local & secrete ──────────────────────────────
 studio_data/
 .env

@@ -13,6 +13,19 @@ from . import __tagline__, __version__, brand
 from .beats import analyze_beats, print_beats
 from .config import load_config
 from .doctor import run_doctor
+from .effects import (
+    DEFAULT_ACCENT_COLOR,
+    DEFAULT_EFFECTS,
+    DEFAULT_FLASH_COLOR,
+    DEFAULT_TITLE_COLOR,
+    DEFAULT_TITLE_FONT,
+    EFFECT_BEAT_MODES,
+    TITLE_POSITIONS,
+    apply_effects,
+    describe_effects,
+    normalize_effects,
+    select_effects_cues,
+)
 from .errors import FramaFluxError
 from .final import (
     build_final_subtitles,
@@ -30,6 +43,7 @@ from .plan import build_plan, print_plan, validate_plan
 from .premiere import export_premiere
 from .render import (
     default_final_output_path,
+    default_output_path,
     default_subtitles_path,
     render_final_video,
     render_plan,
@@ -234,6 +248,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="Tăietură la fiecare N bătăi pentru modul fixed; dacă e dat singur activează fixed.",
     )
+    p_plan.add_argument(
+        "--clips",
+        type=int,
+        help="Număr țintă de clipuri folosite (ex. 65): alege cele mai potrivite după interes, în ordinea filmării. 0 = automat.",
+    )
     p_plan.add_argument("--fade-out", type=float, help="Fade-out audio în secunde (implicit 1.5).")
     p_plan.add_argument("--lufs", type=float, help="Ținta de volum LUFS (implicit -14).")
     p_plan.add_argument("--width", type=int, help="Lățime (implicit 1920).")
@@ -263,6 +282,198 @@ def build_parser() -> argparse.ArgumentParser:
             "Arde subtitrările ASS peste video. Fără cale folosește "
             "output/<nume>_subtitrari.ass generat de `framaflux subtitles`."
         ),
+    )
+    p_render.add_argument(
+        "--effects",
+        action="store_true",
+        help=(
+            "Aplică efectele și titlul HyperFrames (flash, zoom, titlu) după randare; "
+            "ieșirea implicită primește sufixul _efecte."
+        ),
+    )
+
+    p_effects = _sub(
+        commands,
+        "effects",
+        "Generează efecte și titluri pe bătaie cu HyperFrames (flash, zoom, titlu).",
+    )
+    p_effects.add_argument("plan", help="Planul JSON generat de `framaflux plan`.")
+    p_effects.add_argument(
+        "--video",
+        help="Videoul de bază (implicit MP4-ul randat de FramaFlux pentru plan).",
+    )
+    p_effects.add_argument(
+        "-o",
+        "--out",
+        help="MP4-ul de ieșire (implicit output/<nume>_efecte.mp4).",
+    )
+    p_effects.add_argument(
+        "--project-dir",
+        help="Folderul proiectului HyperFrames (implicit output/<nume>_efecte/).",
+    )
+    p_effects.add_argument(
+        "--no-render",
+        action="store_true",
+        help="Doar proiectul HyperFrames (HTML + assets), fără randare cu HyperFrames.",
+    )
+    p_effects.add_argument(
+        "--flash",
+        action=argparse.BooleanOptionalAction,
+        default=bool(DEFAULT_EFFECTS["flash"]["enabled"]),
+        help="Flash colorat pe bătaie (implicit activ).",
+    )
+    p_effects.add_argument(
+        "--flash-color",
+        default=DEFAULT_FLASH_COLOR,
+        help=f"Culoarea flash-ului (#RRGGBB, implicit {DEFAULT_FLASH_COLOR}).",
+    )
+    p_effects.add_argument(
+        "--flash-intensity",
+        type=float,
+        default=DEFAULT_EFFECTS["flash"]["intensity"],
+        help="Intensitatea flash-ului, 0–1 (implicit 0.55).",
+    )
+    p_effects.add_argument(
+        "--flash-duration",
+        type=float,
+        default=DEFAULT_EFFECTS["flash"]["duration"],
+        help="Durata flash-ului în secunde (implicit 0.16).",
+    )
+    p_effects.add_argument(
+        "--flash-every",
+        type=int,
+        default=DEFAULT_EFFECTS["flash"]["every_beats"],
+        help="Flash la fiecare N bătăi (implicit 4).",
+    )
+    p_effects.add_argument(
+        "--flash-max",
+        type=int,
+        default=DEFAULT_EFFECTS["flash"]["max_count"],
+        help="Numărul maxim de flash-uri (implicit 8; 0 = fără limită).",
+    )
+    p_effects.add_argument(
+        "--flash-on",
+        choices=EFFECT_BEAT_MODES,
+        default=DEFAULT_EFFECTS["flash"]["on"],
+        help="Pe ce momente se pune flash-ul: beats, cuts sau accents.",
+    )
+    p_effects.add_argument(
+        "--zoom",
+        action=argparse.BooleanOptionalAction,
+        default=bool(DEFAULT_EFFECTS["zoom"]["enabled"]),
+        help="Zoom punch-in pe bătaie (implicit activ).",
+    )
+    p_effects.add_argument(
+        "--zoom-scale",
+        type=float,
+        default=DEFAULT_EFFECTS["zoom"]["scale"],
+        help="Factorul de zoom, ex. 1.08 (implicit 1.08).",
+    )
+    p_effects.add_argument(
+        "--zoom-duration",
+        type=float,
+        default=DEFAULT_EFFECTS["zoom"]["duration"],
+        help="Durata zoom-ului în secunde (implicit 0.32).",
+    )
+    p_effects.add_argument(
+        "--zoom-every",
+        type=int,
+        default=DEFAULT_EFFECTS["zoom"]["every_beats"],
+        help="Zoom la fiecare N bătăi (implicit 2).",
+    )
+    p_effects.add_argument(
+        "--zoom-max",
+        type=int,
+        default=DEFAULT_EFFECTS["zoom"]["max_count"],
+        help="Numărul maxim de zoom-uri (implicit 12; 0 = fără limită).",
+    )
+    p_effects.add_argument(
+        "--zoom-on",
+        choices=EFFECT_BEAT_MODES,
+        default=DEFAULT_EFFECTS["zoom"]["on"],
+        help="Pe ce momente se pune zoom-ul: beats, cuts sau accents.",
+    )
+    p_effects.add_argument(
+        "--title",
+        action=argparse.BooleanOptionalAction,
+        default=bool(DEFAULT_EFFECTS["title"]["enabled"]),
+        help="Titlu animat la începutul montajului (implicit activ).",
+    )
+    p_effects.add_argument(
+        "--text",
+        help="Textul titlului (implicit numele proiectului).",
+    )
+    p_effects.add_argument(
+        "--subtitle",
+        default=DEFAULT_EFFECTS["title"]["subtitle"],
+        help="Subtitlul titlului (opțional).",
+    )
+    p_effects.add_argument(
+        "--title-start",
+        type=float,
+        default=DEFAULT_EFFECTS["title"]["start"],
+        help="Momentul de început al titlului în secunde (implicit 0).",
+    )
+    p_effects.add_argument(
+        "--title-beat",
+        type=int,
+        help="Indexul bătăii de la care începe titlul (suprascrie --title-start).",
+    )
+    p_effects.add_argument(
+        "--title-duration",
+        type=float,
+        default=DEFAULT_EFFECTS["title"]["duration"],
+        help="Durata titlului în secunde (implicit 2.5).",
+    )
+    p_effects.add_argument(
+        "--title-position",
+        choices=TITLE_POSITIONS,
+        default=DEFAULT_EFFECTS["title"]["position"],
+        help="Poziția titlului: top, center sau bottom (implicit center).",
+    )
+    p_effects.add_argument(
+        "--font",
+        default=DEFAULT_TITLE_FONT,
+        help=f"Fontul titlului (implicit {DEFAULT_TITLE_FONT}).",
+    )
+    p_effects.add_argument(
+        "--font-size",
+        type=int,
+        default=DEFAULT_EFFECTS["title"]["font_size"],
+        help="Dimensiunea fontului titlului în pixeli (implicit 96).",
+    )
+    p_effects.add_argument(
+        "--color",
+        default=DEFAULT_TITLE_COLOR,
+        help=f"Culoarea titlului (#RRGGBB, implicit {DEFAULT_TITLE_COLOR}).",
+    )
+    p_effects.add_argument(
+        "--accent",
+        default=DEFAULT_ACCENT_COLOR,
+        help=f"Culoarea de accent a titlului (#RRGGBB, implicit {DEFAULT_ACCENT_COLOR}).",
+    )
+    p_effects.add_argument(
+        "--uppercase",
+        action="store_true",
+        help="Titlul cu majuscule.",
+    )
+    p_effects.add_argument(
+        "--quality",
+        choices=("draft", "looks", "delivery"),
+        default="looks",
+        help="Calitatea randării HyperFrames (implicit looks).",
+    )
+    p_effects.add_argument(
+        "--hyperframes",
+        help=(
+            "Executabilul/comanda HyperFrames (implicit: hyperframes dacă există, "
+            "altfel npx --yes hyperframes@0.10.59)."
+        ),
+    )
+    p_effects.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="Nu rula verificarea automată după randare.",
     )
 
     p_fonts = _sub(
@@ -543,6 +754,8 @@ def _cmd_plan(args: argparse.Namespace) -> int:
             cfg["timeline"]["cut_mode"] = "fixed"
     if args.order is not None:
         cfg["timeline"]["order"] = args.order
+    if args.clips is not None:
+        cfg["timeline"]["target_clips"] = args.clips
     if args.fade_out is not None:
         cfg["audio"]["fade_out"] = args.fade_out
     if args.lufs is not None:
@@ -655,6 +868,46 @@ def _cmd_fonts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _effects_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    """Build the effects options dict from the `effects` subcommand flags."""
+    title: dict[str, Any] = {
+        "enabled": bool(args.title),
+        "text": args.text or "",
+        "subtitle": args.subtitle,
+        "start": args.title_start,
+        "duration": args.title_duration,
+        "position": args.title_position,
+        "font": args.font,
+        "font_size": args.font_size,
+        "color": args.color,
+        "accent": args.accent,
+        "uppercase": bool(args.uppercase),
+    }
+    if args.title_beat is not None:
+        title["beat"] = args.title_beat
+    return {
+        "enabled": True,
+        "flash": {
+            "enabled": bool(args.flash),
+            "color": args.flash_color,
+            "intensity": args.flash_intensity,
+            "duration": args.flash_duration,
+            "every_beats": args.flash_every,
+            "max_count": args.flash_max,
+            "on": args.flash_on,
+        },
+        "zoom": {
+            "enabled": bool(args.zoom),
+            "scale": args.zoom_scale,
+            "duration": args.zoom_duration,
+            "every_beats": args.zoom_every,
+            "max_count": args.zoom_max,
+            "on": args.zoom_on,
+        },
+        "title": title,
+    }
+
+
 def _cmd_render(args: argparse.Namespace) -> int:
     brand.emit(brand.banner())
     plan = _read_json(args.plan, "Planul")
@@ -665,6 +918,13 @@ def _cmd_render(args: argparse.Namespace) -> int:
         subtitles = (
             default_subtitles_path(plan) if args.subtitles == "auto" else Path(args.subtitles)
         )
+    effects: dict[str, Any] | None = None
+    if getattr(args, "effects", False):
+        base_effects = plan.get("effects") if isinstance(plan.get("effects"), dict) else {}
+        effects = {**base_effects, "enabled": True}
+        effects = normalize_effects(effects)
+        if not any(effects[name]["enabled"] for name in ("flash", "zoom", "title")):
+            effects = None
     brand.emit(
         "  "
         + brand.muted("Randez ")
@@ -673,17 +933,113 @@ def _cmd_render(args: argparse.Namespace) -> int:
             f" · {plan['project']['width']}x{plan['project']['height']} · "
             f"{plan['project']['fps']} fps · {plan['timeline']['duration']:.2f}s"
             + (" · cu subtitrări arse" if subtitles else "")
+            + (" · cu efecte HyperFrames" if effects else "")
             + " ..."
         )
     )
     if subtitles is not None:
         brand.emit("  " + brand.muted("Subtitrări: ") + brand.gold(str(subtitles)))
-    result = render_plan(plan, args.out, subtitles=subtitles)
+    if effects is not None:
+        brand.emit(
+            "  "
+            + brand.muted("Efecte: ")
+            + brand.cream(", ".join(name for name in ("flash", "zoom", "title") if effects[name]["enabled"]))
+            + brand.muted(" (HyperFrames)")
+        )
+    result = render_plan(plan, args.out, subtitles=subtitles, effects=effects)
     brand.emit(
         "  "
         + brand.gold("✓")
         + " "
         + brand.cream(f"Randare terminată în {result['elapsed_seconds']:.1f}s")
+        + brand.muted(f" · {result['size_bytes'] / (1024 * 1024):.1f} MB")
+    )
+    brand.emit("  " + brand.muted("Fișier: ") + brand.gold(result["output"]))
+    if result.get("effects"):
+        brand.emit(
+            "  "
+            + brand.muted("Proiect HyperFrames: ")
+            + brand.cream(str(result["effects"].get("project")))
+        )
+    brand.emit()
+    if args.no_verify:
+        return 0
+
+    out_path = Path(result["output"])
+    report = verify_video(out_path, plan)
+    report_path = out_path.with_suffix(".verify.json")
+    save_report(report, report_path)
+    print_verification(report)
+    brand.emit("  " + brand.muted("Raport: ") + brand.gold(str(report_path)))
+    brand.emit()
+    return 0 if report["ok"] else 1
+
+
+def _cmd_effects(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan = _read_json(args.plan, "Planul")
+    validate_plan(plan)
+    options = normalize_effects(_effects_from_args(args))
+    if not any(options[name]["enabled"] for name in ("flash", "zoom", "title")):
+        raise FramaFluxError(
+            "Niciun efect activat. Activează cel puțin unul dintre: --flash, --zoom, --title."
+        )
+    base_video = Path(args.video) if args.video else default_output_path(plan)
+    if not base_video.is_file():
+        raise FramaFluxError(
+            f"Videoul de bază nu există: {base_video}. Rulează mai întâi "
+            f'`framaflux render "{args.plan}"` sau dă `--video calea.mp4`.'
+        )
+    cues = select_effects_cues(plan, options)
+    active = [name for name in ("flash", "zoom", "title") if options[name]["enabled"]]
+    brand.emit(
+        "  "
+        + brand.muted("› Pregătesc efecte HyperFrames ")
+        + brand.cream(f"({', '.join(active)})")
+        + brand.muted(
+            f" · {len(cues)} momente pe bătaie · videoul sursă rămâne neatins: "
+            f"{base_video.name}"
+        )
+    )
+    result = apply_effects(
+        plan,
+        base_video,
+        args.out,
+        project_dir=args.project_dir,
+        options=options,
+        cli=args.hyperframes,
+        quality=args.quality,
+        render=not args.no_render,
+    )
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream("Proiect HyperFrames: ")
+        + brand.gold(str(result["project"]))
+    )
+    brand.emit("  " + brand.muted(describe_effects(result)))
+    brand.emit(
+        "  "
+        + brand.muted("Fișiere: ")
+        + brand.cream(str(Path(result["project"]) / "index.html"))
+        + brand.muted(" · ")
+        + brand.cream(str(Path(result["project"]) / "effects.json"))
+    )
+    if args.no_render:
+        brand.emit(
+            "  "
+            + brand.muted("Randare: ")
+            + brand.gold(f'hyperframes render "{result["project"]}" -o output.mp4')
+        )
+        brand.emit()
+        return 0
+
+    brand.emit(
+        "  "
+        + brand.gold("✓")
+        + " "
+        + brand.cream(f"Efecte randate în {result['elapsed_seconds']:.1f}s")
         + brand.muted(f" · {result['size_bytes'] / (1024 * 1024):.1f} MB")
     )
     brand.emit("  " + brand.muted("Fișier: ") + brand.gold(result["output"]))
@@ -1130,6 +1486,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "render":
             return _cmd_render(args)
+
+        if args.command == "effects":
+            return _cmd_effects(args)
 
         if args.command == "verify":
             return _cmd_verify(args)
