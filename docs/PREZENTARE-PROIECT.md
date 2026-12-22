@@ -411,6 +411,8 @@ framaflux/
 
 19. ~~Corecturi manuale pe subtitrarea finală: rânduri editabile (text + timpi) în Studio, `PATCH /api/final/projects/{id}/subtitles` care rescrie ASS/SRT/JSON fără retranscriere, MP4 vechi marcat învechit și ascuns până la re-ardere, previzualizare în player înainte de descărcare, 1 test nou + extindere.~~ ✅ Utilizatorul poate prinde și corecta greșelile înainte de a descărca.
 
+20. ~~Studio mai prietenos: setările formularelor persistă la refresh (`localStorage`), proiectele generate pot fi șterse din Recente (cu confirmare, refuzat în timpul unui job), 2 teste noi.~~ ✅ Nu mai trebuie reconfigurat totul după o reîncărcare și rămân doar proiectele bune.
+
 ---
 
 ## 16. Glosar

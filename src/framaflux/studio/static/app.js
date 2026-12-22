@@ -12,6 +12,8 @@
   const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aiff", ".aif", ".wma"];
   const API_KEY = "framaflux.studio.api";
   const TOKEN_KEY = "framaflux.studio.token";
+  const FORM_KEY = "framaflux.studio.form";
+  const FORM_SCOPES = ["#panelSource", "#finalCard1", "#finalCard2", "#finalCard3"];
 
   const state = {
     api: "",
@@ -89,6 +91,48 @@
   const ext = (name) => {
     const dot = String(name).lastIndexOf(".");
     return dot < 0 ? "" : String(name).slice(dot).toLowerCase();
+  };
+
+  /* The chosen settings survive a page refresh (and a Studio restart). */
+  const formControls = () =>
+    FORM_SCOPES.flatMap((scope) =>
+      $$(`${scope} input[id], ${scope} select[id], ${scope} textarea[id]`)
+    ).filter((el) => el.type !== "file" && el.tagName !== "TEXTAREA");
+
+  const saveFormState = () => {
+    const payload = {};
+    formControls().forEach((el) => {
+      payload[el.id] = el.type === "checkbox" ? el.checked : el.value;
+    });
+    try {
+      localStorage.setItem(FORM_KEY, JSON.stringify(payload));
+    } catch {
+      /* storage blocked or full: remembering settings is a convenience, not a requirement */
+    }
+  };
+
+  const restoreFormState = () => {
+    let payload = null;
+    try {
+      payload = JSON.parse(localStorage.getItem(FORM_KEY) || "null");
+    } catch {
+      payload = null;
+    }
+    if (!payload || typeof payload !== "object") return;
+    formControls().forEach((el) => {
+      if (!(el.id in payload)) return;
+      if (el.type === "checkbox") el.checked = Boolean(payload[el.id]);
+      else el.value = payload[el.id];
+    });
+    [
+      ["#finalColor", "#finalColorHex"],
+      ["#finalHighlight", "#finalHighlightHex"],
+      ["#subColor", "#subColorHex"],
+      ["#subHighlight", "#subHighlightHex"],
+    ].forEach(([picker, hex]) => {
+      const value = payload[hex.slice(1)];
+      if (value && normHex(value)) setColorPair(picker, hex, value);
+    });
   };
 
   let toastTimer = null;
@@ -303,10 +347,14 @@
       state.defaults = payload;
       const select = $("#formatSelect");
       if (payload.formats?.length) {
+        const previous = select.value;
         select.innerHTML = payload.formats
           .map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.label)}</option>`)
           .join("");
-        select.value = payload.formats[0].id;
+        // Keep the user's (possibly restored) choice; fall back to the first format.
+        select.value = payload.formats.some((f) => f.id === previous)
+          ? previous
+          : payload.formats[0].id;
       }
     } catch {
       /* defaults are cosmetic; the server validates every request anyway */
@@ -346,10 +394,13 @@
             .filter(Boolean)
             .join(" · ");
           return `
-            <button class="recent-item" type="button" data-project="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}">
-              <strong>${escapeHtml(project.name || "Proiect")}${isFinal ? '<span class="recent-kind">video final</span>' : ""}</strong>
-              <small>${escapeHtml(meta)} <span class="recent-state">· ${escapeHtml(stateLabel)}</span></small>
-            </button>`;
+            <div class="recent-row">
+              <button class="recent-item" type="button" data-project="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}">
+                <strong>${escapeHtml(project.name || "Proiect")}${isFinal ? '<span class="recent-kind">video final</span>' : ""}</strong>
+                <small>${escapeHtml(meta)} <span class="recent-state">· ${escapeHtml(stateLabel)}</span></small>
+              </button>
+              <button class="recent-delete" type="button" data-delete="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}" title="Șterge proiectul" aria-label="Șterge proiectul ${escapeHtml(project.name || "")}">✕</button>
+            </div>`;
         })
         .join("");
     } catch {
@@ -2248,6 +2299,23 @@
     }
   };
 
+  const deleteRecent = async (id, kind) => {
+    const isFinal = kind === "final";
+    const label = isFinal ? "proiectul „video final”" : "proiectul";
+    if (!window.confirm(`Ștergi ${label} și fișierele lui generate? Originalele nu sunt atinse.`)) return;
+    try {
+      await api(`/api/${isFinal ? "final/" : ""}projects/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (isFinal && state.final?.id === id) resetFinal();
+      if (!isFinal && state.project?.id === id) resetToSource();
+      toast("Proiect șters.");
+      loadProjects();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+
   const resetToSource = () => {
     stopPolling();
     stopSubPolling();
@@ -2353,6 +2421,11 @@
       }
     });
     $("#recentProjects").addEventListener("click", (event) => {
+      const remove = event.target.closest("[data-delete]");
+      if (remove) {
+        deleteRecent(remove.dataset.delete, remove.dataset.kind);
+        return;
+      }
       const button = event.target.closest("[data-project]");
       if (!button) return;
       if (button.dataset.kind === "final") openFinalProject(button.dataset.project);
@@ -2447,6 +2520,14 @@
     $("#clipsFolderInput").addEventListener("change", () => addClips($("#clipsFolderInput").files));
     $("#musicInput").addEventListener("change", () => setMusic($("#musicInput").files));
 
+    ["input", "change"].forEach((type) => {
+      document.addEventListener(type, (event) => {
+        if (event.target.closest?.("#panelSource, #finalCard1, #finalCard2, #finalCard3")) {
+          saveFormState();
+        }
+      });
+    });
+
     document.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         if (!$("#panelSource").classList.contains("hidden")) createProject();
@@ -2473,7 +2554,14 @@
     refreshFinalUI(null);
     updateFinalTextMeta();
     setWorkflow("edit");
+    restoreFormState();
     await connect({ quiet: true });
+    // Selects filled by the server (format, fonts) only exist now: apply again.
+    restoreFormState();
+    if (state.fonts) {
+      populateFontSelect($("#subFont").value);
+      populateFinalFontSelect($("#finalFont").value);
+    }
   };
 
   boot();

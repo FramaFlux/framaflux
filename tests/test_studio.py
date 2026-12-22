@@ -1067,3 +1067,32 @@ def test_learned_style_shapes_studio_plans(
     assert effects["flash"]["every_beats"] == 4  # 0.5 flashes/s at 120 BPM
     assert effects["zoom"]["scale"] == pytest.approx(1.06)
     assert response.json()["plan"]["style"]["count"] == 2
+
+
+def test_delete_project_removes_files_and_refuses_busy(
+    client: TestClient, tmp_path: Path
+) -> None:
+    folder, music = _make_sources(tmp_path)
+    created = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    assert created.status_code == 200, created.text
+    project_id = created.json()["id"]
+    store = client.app.state.store
+    project_dir = store.project_dir(project_id)
+    assert project_dir.is_dir()
+
+    busy = store.read(project_id)
+    busy["status"] = "rendering"
+    store.write(busy)
+    assert client.delete(f"/api/projects/{project_id}").status_code == 409
+
+    busy = store.read(project_id)
+    busy["status"] = "ready"
+    store.write(busy)
+    response = client.delete(f"/api/projects/{project_id}")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": project_id}
+    assert not project_dir.exists()
+    assert client.get(f"/api/projects/{project_id}").status_code == 404

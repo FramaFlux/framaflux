@@ -593,3 +593,29 @@ def test_final_busy_guard_and_stale_job_recovery(
             assert recovered[key]["progress"] is None
         # The error is visible but the stored text/draft stay usable.
         assert recovered["text"] == "Salut"
+
+
+def test_final_project_can_be_deleted(final_studio) -> None:
+    client, tmp_path, _ = final_studio
+    source = tmp_path / "final.mp4"
+    source.write_bytes(b"source-video-bytes")
+    created = client.post("/api/final/projects", json={"video": str(source)})
+    assert created.status_code == 200, created.text
+    project_id = created.json()["id"]
+    project_dir = studio_server.FinalStore(tmp_path / "data").project_dir(project_id)
+    assert project_dir.is_dir()
+
+    state_path = project_dir / "final.json"
+    project = json.loads(state_path.read_text(encoding="utf-8"))
+    project["render"] = {"status": "running", "result": None}
+    state_path.write_text(json.dumps(project), encoding="utf-8")
+    assert client.delete(f"/api/final/projects/{project_id}").status_code == 409
+
+    project["render"] = {"status": "done", "result": {"output": "x.mp4"}}
+    state_path.write_text(json.dumps(project), encoding="utf-8")
+    response = client.delete(f"/api/final/projects/{project_id}")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": project_id}
+    assert not project_dir.exists()
+    assert client.get(f"/api/final/projects/{project_id}").status_code == 404
+    assert source.read_bytes() == b"source-video-bytes"

@@ -1244,6 +1244,23 @@ def create_app(
     def get_project(project_id: str) -> dict[str, Any]:
         return _public_project(store.read(project_id))
 
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str) -> dict[str, Any]:
+        project = store.read(project_id)
+        if project.get("status") in BUSY_STATUSES or (project.get("subtitles") or {}).get(
+            "status"
+        ) == "running":
+            raise HTTPException(
+                status_code=409,
+                detail="Proiectul are un job în curs; așteaptă finalizarea înainte de ștergere.",
+            )
+        directory = store.project_dir(project_id)
+        try:
+            shutil.rmtree(directory)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Nu pot șterge proiectul: {exc}") from exc
+        return {"deleted": project_id}
+
     @app.post("/api/uploads")
     async def upload_files(
         clips: Annotated[list[UploadFile], File()],
@@ -2034,6 +2051,24 @@ def create_app(
     @app.get("/api/final/projects/{project_id}")
     def get_final_project(project_id: str) -> dict[str, Any]:
         return _final_public(final_store.read(project_id))
+
+    @app.delete("/api/final/projects/{project_id}")
+    def delete_final_project(project_id: str) -> dict[str, Any]:
+        project = final_store.read(project_id)
+        running = _final_running(project)
+        if running:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{running[0]} este în curs; așteaptă finalizarea înainte de ștergere.",
+            )
+        directory = final_store.project_dir(project_id)
+        try:
+            shutil.rmtree(directory)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Nu pot șterge proiectul final: {exc}"
+            ) from exc
+        return {"deleted": project_id}
 
     @app.patch("/api/final/projects/{project_id}")
     def update_final_project(project_id: str, payload: FinalTextRequest) -> dict[str, Any]:
