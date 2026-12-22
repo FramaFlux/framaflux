@@ -291,7 +291,11 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
   the new window; changed text spreads new words) without retranscribing. The
   previously burned MP4 is marked stale: its URL is hidden and `/video` answers
   409 until re-burned - the user previews the new MP4 in the Studio before
-  downloading it. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  downloading it. `GET /api/final/projects/{id}/preview.png?t=<seconds>`
+  renders one source frame with the current ASS (no full burn) and the Studio
+  shows four of them under the caption editor. Changing font/colour after
+  generating disables the burn button until the user regenerates the
+  subtitles (the ASS keeps the old style otherwise). API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused

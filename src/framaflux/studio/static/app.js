@@ -1585,6 +1585,7 @@
         link("#finalSubJson", sub.json_url, outputs.json || "subtitrari.json");
         fillCuePreview($("#finalSubCues"), $("#finalSubNote"), sub.cues || [], sub.cues_total, style);
         renderFinalCueEditor(sub);
+        renderFinalFramePreview(sub);
         if (sub.stale) {
           subWarnings.push(
             "Textul s-a schimbat după generarea subtitrărilor; regenerează-le înainte de ardere."
@@ -1599,7 +1600,18 @@
     const renderBtn = $("#finalRenderBtn");
     const renderResult = $("#finalRenderResult");
     const renderError = $("#finalRenderError");
-    const subsReady = sub?.status === "done" && (sub?.stats?.cues || 0) > 0 && !sub?.stale;
+    let currentStyle = null;
+    try {
+      currentStyle = finalSubtitleStyle();
+    } catch {
+      currentStyle = null;
+    }
+    const styleChanged =
+      Boolean(currentStyle) &&
+      sub?.status === "done" &&
+      styleSignature(currentStyle) !== styleSignature(sub.style);
+    const subsReady =
+      sub?.status === "done" && (sub?.stats?.cues || 0) > 0 && !sub?.stale && !styleChanged;
     if (render?.status === "running") {
       renderBtn.disabled = true;
       renderBtn.innerHTML = 'Se arde... <span aria-hidden="true">…</span>';
@@ -1619,6 +1631,12 @@
           render.error || "Eroare necunoscută la FFmpeg."
         )}</li></ul>`;
         renderResult.classList.add("hidden");
+      } else if (styleChanged) {
+        setFinalProgress(
+          "#finalRenderProgress",
+          "Stilul (font/culori) s-a schimbat după generare. Regenerează subtitrările, apoi arde MP4-ul.",
+          "busy"
+        );
       } else if (render?.status === "done" && render.stale) {
         renderResult.classList.add("hidden");
         setFinalProgress(
@@ -1730,6 +1748,65 @@
     }
     container.innerHTML = cues.map(cueRowHtml).join("");
     $("#finalCueAdd").disabled = cues.length >= 200;
+  };
+
+  const styleSignature = (style) =>
+    JSON.stringify({
+      font: style?.font,
+      font_size: style?.font_size,
+      color: style?.color,
+      highlight: style?.highlight,
+      position: style?.position,
+      highlight_mode: style?.highlight_mode,
+      uppercase: style?.uppercase,
+      max_words: style?.max_words,
+      outline: style?.outline,
+      shadow: style?.shadow,
+    });
+
+  const renderFinalFramePreview = (sub) => {
+    const container = $("#finalFramePreview");
+    if (!container) return;
+    const cues = sub?.cues || [];
+    if (!cues.length || !state.final?.id) {
+      container.innerHTML = "";
+      return;
+    }
+    const picks = [];
+    const step = Math.max(1, Math.floor(cues.length / 4));
+    for (let index = 0; index < cues.length && picks.length < 4; index += step) {
+      picks.push(cues[index]);
+    }
+    container.innerHTML = picks
+      .map((cue) => {
+        const moment = Math.max(0, (Number(cue.start) + Number(cue.end)) / 2);
+        const src = authUrl(
+          `/api/final/projects/${encodeURIComponent(state.final.id)}/preview.png?t=${moment.toFixed(2)}&v=${Date.now()}`
+        );
+        return `<figure class="frame-card"><img src="${src}" alt="Cadru la ${fmtDur(moment)}" loading="lazy" /><figcaption>${fmtDur(moment)}</figcaption></figure>`;
+      })
+      .join("");
+  };
+
+  const noteStyleChanged = () => {
+    const sub = state.final?.subtitles;
+    if (!sub || sub.status !== "done") return;
+    let current = null;
+    try {
+      current = finalSubtitleStyle();
+    } catch {
+      current = null;
+    }
+    if (!current) return;
+    const changed = styleSignature(current) !== styleSignature(sub.style);
+    $("#finalRenderBtn").disabled = changed || Boolean(sub.stale) || !(sub.stats?.cues > 0);
+    if (changed) {
+      setFinalProgress(
+        "#finalRenderProgress",
+        "Stilul (font/culori) s-a schimbat după generare. Regenerează subtitrările, apoi arde MP4-ul.",
+        "busy"
+      );
+    }
   };
 
   const collectFinalCues = () =>
@@ -2486,6 +2563,20 @@
     wireColorPair("#finalColor", "#finalColorHex", syncFinalStylePreview);
     wireColorPair("#finalHighlight", "#finalHighlightHex", syncFinalStylePreview);
     $("#finalSubsBtn").addEventListener("click", generateFinalSubtitles);
+    [
+      "#finalFont",
+      "#finalSize",
+      "#finalColorHex",
+      "#finalHighlightHex",
+      "#finalMode",
+      "#finalPosition",
+      "#finalCase",
+      "#finalMaxWords",
+      "#finalOutline",
+      "#finalShadow",
+    ].forEach((selector) => {
+      $(selector)?.addEventListener("change", noteStyleChanged);
+    });
     $("#finalRenderBtn").addEventListener("click", renderFinal);
     $("#finalCueSave").addEventListener("click", saveFinalCues);
     $("#finalCueAdd").addEventListener("click", () => {

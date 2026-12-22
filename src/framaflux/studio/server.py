@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import unicodedata
@@ -57,7 +58,7 @@ from ..final import (
 from ..fonts import DEFAULT_FONT, list_fonts
 from ..plan import build_plan, slugify
 from ..premiere import build_fcp7_xml
-from ..render import render_final_video, render_plan
+from ..render import ffmpeg_filter_path, render_final_video, render_plan
 from ..report import build_plan_report
 from ..scan import VIDEO_EXTENSIONS, probe_clip, scan_folder, write_json
 from ..style import apply_style_to_config, learn_model, load_library
@@ -2098,6 +2099,65 @@ def create_app(
             return project
 
         return _final_public(final_store.update(project_id, mutate))
+
+    @app.get("/api/final/projects/{project_id}/preview.png")
+    def final_preview_frame(project_id: str, t: float = 0.0) -> Response:
+        """One frame of the source video with the *current* ASS burned on top.
+
+        Lets the user see the subtitle style, text and timing before burning
+        (or downloading) the whole MP4.
+        """
+        project = final_store.read(project_id)
+        if _final_running(project):
+            raise HTTPException(
+                status_code=409, detail="Un job rulează; previzualizarea e disponibilă după el."
+            )
+        video_info = project.get("video") or {}
+        source = Path(str(video_info.get("path") or ""))
+        if not source.is_file():
+            raise HTTPException(status_code=404, detail="Videoul sursă nu mai este disponibil.")
+        duration = float(video_info.get("duration") or 0.0)
+        moment = max(0.0, min(float(t), max(0.0, duration - 0.05)))
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise HTTPException(status_code=503, detail="FFmpeg nu este disponibil.")
+        filters: list[str] = []
+        ass_path = final_store.project_dir(project_id) / "subtitrari.ass"
+        if ass_path.is_file():
+            filters.append(f"ass={ffmpeg_filter_path(ass_path)}")
+        if not filters:
+            filters.append("null")
+        cmd = [
+            ffmpeg,
+            "-v",
+            "error",
+            "-ss",
+            f"{moment:.3f}",
+            "-i",
+            str(source),
+            "-frames:v",
+            "1",
+            "-vf",
+            ",".join(filters),
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Previzualizarea a eșuat: {exc}"
+            ) from exc
+        if proc.returncode != 0 or not proc.stdout:
+            detail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
+            raise HTTPException(
+                status_code=500,
+                detail=f"Previzualizarea a eșuat: {detail[0] if detail else 'fără detalii'}",
+            )
+        return Response(content=proc.stdout, media_type="image/png")
 
     @app.patch("/api/final/projects/{project_id}/subtitles")
     def edit_final_subtitles(project_id: str, payload: FinalCuesRequest) -> dict[str, Any]:

@@ -34,7 +34,7 @@ def default_subtitles_path(plan: dict[str, Any]) -> Path:
     return Path("output") / f"{slug}_subtitles.ass"
 
 
-def _ffmpeg_filter_path(path: str | Path) -> str:
+def ffmpeg_filter_path(path: str | Path) -> str:
     """Quote a path for an FFmpeg filter option (Windows drive colon escaped)."""
     text = Path(path).resolve().as_posix()
     for char in ("\\", ":", "'", ",", "[", "]", ";"):
@@ -202,7 +202,7 @@ def build_render_command(
     filters.append(f"{concat_inputs}concat=n={len(segments)}:v=1:a=0[vout]")
     video_label = "[vout]"
     if subtitle_file is not None:
-        filters.append(f"[vout]ass={_ffmpeg_filter_path(subtitle_file)}[vsub]")
+        filters.append(f"[vout]ass={ffmpeg_filter_path(subtitle_file)}[vsub]")
         video_label = "[vsub]"
 
     fade = max(0.0, min(float(audio.get("fade_out", 1.5)), duration))
@@ -537,7 +537,7 @@ def build_final_render_command(
         "-i",
         str(source),
         "-vf",
-        f"ass={_ffmpeg_filter_path(subtitle_file)}",
+        f"ass={ffmpeg_filter_path(subtitle_file)}",
         "-map",
         "0:v:0",
         "-map",

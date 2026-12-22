@@ -1496,3 +1496,28 @@ h1 {
 @media (max-width: 680px) {
   .cue-row { grid-template-columns: 64px 10px 64px minmax(0, 1fr) 26px; }
 }
+
+/* -- Frame preview (subtitle style before burning) ------------------------ */
+
+.frame-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.frame-card {
+  margin: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(5, 5, 5, 0.55);
+}
+
+.frame-card img { display: block; width: 100%; height: auto; }
+
+.frame-card figcaption {
+  padding: 5px 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted-2);
+}

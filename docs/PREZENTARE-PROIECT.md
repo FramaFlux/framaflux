@@ -413,6 +413,8 @@ framaflux/
 
 20. ~~Studio mai prietenos: setările formularelor persistă la refresh (`localStorage`), proiectele generate pot fi șterse din Recente (cu confirmare, refuzat în timpul unui job), 2 teste noi.~~ ✅ Nu mai trebuie reconfigurat totul după o reîncărcare și rămân doar proiectele bune.
 
+21. ~~Previzualizarea subtitrării: `GET /api/final/projects/{id}/preview.png?t=` (un cadru din sursă cu ASS-ul curent), 4 cadre în Studio, ardere blocată dacă stilul din formular nu corespunde subtitrării generate.~~ ✅ Se vede stilul real înainte de ardere/descărcare.
+
 ---
 
 ## 16. Glosar

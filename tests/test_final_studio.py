@@ -227,7 +227,9 @@ def test_defaults_expose_final_models_and_languages(final_studio) -> None:
     assert client.get("/api/final/projects").json() == {"projects": []}
 
 
-def test_final_local_project_flow_matches_naming_and_guards(final_studio) -> None:
+def test_final_local_project_flow_matches_naming_and_guards(
+    final_studio, monkeypatch: pytest.MonkeyPatch
+) -> None:
     client, tmp_path, calls = final_studio
     source = tmp_path / "colindatori-sc-96BT.mp4"
     source.write_bytes(b"source-video-bytes")
@@ -315,6 +317,24 @@ def test_final_local_project_flow_matches_naming_and_guards(final_studio) -> Non
     srt = client.get(subs["srt_url"])
     assert srt.status_code == 200 and "colindatori-sc-96 final_subtitrari.srt" in srt.headers["content-disposition"]
     assert client.get(subs["json_url"]).json()["text"] == script
+
+    # Frame preview: one source frame with the current ASS burned, no full render.
+    class _PreviewProc:
+        returncode = 0
+        stdout = b"\x89PNG\r\n\x1a\nfake"
+        stderr = b""
+
+    def fake_preview_run(cmd, **kwargs):
+        vf = cmd[cmd.index("-vf") + 1]
+        assert vf.startswith("ass=") and "subtitrari.ass" in vf
+        assert float(cmd[cmd.index("-ss") + 1]) == pytest.approx(1.0)
+        return _PreviewProc()
+
+    monkeypatch.setattr(studio_server.subprocess, "run", fake_preview_run)
+    preview = client.get(f"/api/final/projects/{project_id}/preview.png?t=1.0")
+    assert preview.status_code == 200
+    assert preview.headers["content-type"].startswith("image/png")
+    assert preview.content.startswith(b"\x89PNG")
 
     # Changing the text makes the generated subtitles stale; burning is refused until regenerated.
     edited = client.patch(f"/api/final/projects/{project_id}", json={"text": script + "\nÎncă un vers."})
