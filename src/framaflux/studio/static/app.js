@@ -2115,6 +2115,14 @@
       toast("Un job este încă în curs. Așteaptă să se termine.", true);
       return;
     }
+    if (
+      state.final.subtitles?.edited_at &&
+      !window.confirm(
+        "Subtitrarea are corecturi manuale. Regenerarea le pierde. Continuă?"
+      )
+    ) {
+      return;
+    }
     let style;
     try {
       style = finalSubtitleStyle();
