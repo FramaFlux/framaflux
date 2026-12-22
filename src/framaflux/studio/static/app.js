@@ -2685,11 +2685,17 @@
     $("#finalRenderBtn").addEventListener("click", renderFinal);
     $("#finalCueSave").addEventListener("click", saveFinalCues);
     $("#finalSaveStyleBtn").addEventListener("click", saveSubtitleDefault);
+    // Clicking the add button moves the focus to it, so remember the row the
+    // user was working in (focusin) and insert next to that one.
+    let lastCueRow = null;
+    $("#finalCueEditor").addEventListener("focusin", (event) => {
+      const row = event.target.closest(".cue-row");
+      if (row) lastCueRow = row;
+    });
     $("#finalCueAdd").addEventListener("click", () => {
       const container = $("#finalCueEditor");
       const rows = $$("#finalCueEditor .cue-row");
-      // Insert next to the row the user is working in, not always at the end.
-      const focused = document.activeElement?.closest?.("#finalCueEditor .cue-row") || null;
+      const focused = lastCueRow?.isConnected ? lastCueRow : null;
       const anchor = focused || rows[rows.length - 1] || null;
       const start = anchor ? num(anchor.querySelector('[data-field="end"]').value, 0) : 0;
       const html = cueRowHtml({ start, end: start + 2, text: "" }, rows.length);

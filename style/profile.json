@@ -44,29 +44,30 @@
     "#F0F0F0"
   ],
   "subtitle": {
-    "source": "20261210_111544 final_subtitrari.ass",
-    "kind": "ass",
+    "source": "manual",
+    "kind": "manual",
     "style": {
-      "source": "20261210_111544 final_subtitrari.ass",
-      "kind": "ass",
-      "font": "Georgia",
-      "font_size": 62.0,
-      "font_size_ratio": 0.0161,
-      "play_res_y": 3840,
+      "font": "Arial Black",
+      "font_size": 130,
+      "bold": true,
+      "italic": false,
       "color": "#FFFFFF",
-      "highlight": "#FFD24A",
+      "highlight": "#799AE6",
       "outline_color": "#000000",
       "outline": 4.0,
       "shadow": 2.0,
-      "bold": true,
-      "italic": false,
-      "position": "bottom",
+      "position": "middle",
+      "position_y": null,
       "margin_v": 90,
+      "max_chars": 40,
+      "max_words": 6,
+      "max_duration": 3.5,
       "highlight_mode": "jump",
       "uppercase": false,
-      "note": "Culori ASS: Primary = cuvântul rostit, Secondary = baza (karaoke)."
+      "lead_in": 0.08,
+      "hold": 0.35
     },
-    "note": null
+    "learned_at": "2026-12-22T16:04:46+00:00"
   },
   "notes": [
     "Stilul subtitrării vine din fișierul ASS/SRT de lângă referință, nu din imagine.",
