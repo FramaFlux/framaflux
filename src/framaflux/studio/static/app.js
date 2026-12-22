@@ -748,6 +748,31 @@
       ? `<strong>Atenție</strong><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
       : "";
 
+    // Say out loud which model/style was used, so it is never a silent guess.
+    const modelNote = $("#planModelNote");
+    if (modelNote) {
+      const model = project.style_model;
+      const learned = plan.style;
+      const subtitleStyle = learned?.subtitle?.style;
+      const bits = [];
+      if (model) {
+        bits.push(
+          `Model de stil folosit: ${escapeHtml(model.path)} · ${Number(model.references) || 0} referințe în bibliotecă`
+        );
+      } else if (learned) {
+        bits.push(`Stil învățat aplicat · ${Number(learned.count) || 0} referințe`);
+      }
+      if (subtitleStyle) {
+        bits.push(
+          `subtitrare ${escapeHtml(subtitleStyle.font || "")} ${escapeHtml(String(subtitleStyle.font_size || ""))}px · ${escapeHtml(subtitleStyle.color || "")} → ${escapeHtml(subtitleStyle.highlight || "")}${subtitleStyle.uppercase ? " · MAJUSCULE" : ""} · ${escapeHtml(subtitleStyle.position || "bottom")}`
+        );
+      }
+      modelNote.classList.toggle("hidden", !bits.length);
+      modelNote.innerHTML = bits.length
+        ? `<span aria-hidden="true">◆</span> ${bits.join(" · ")}`
+        : "";
+    }
+
     const rows = (plan.segments || []).map((segment) => {
       const beat = segment.cut_beat_time;
       const interest =
@@ -1788,6 +1813,39 @@
       .join("");
   };
 
+  const applyServerSubtitleDefault = async () => {
+    try {
+      const payload = await api("/api/style");
+      const style = payload?.library?.subtitle?.style;
+      if (style) applyFinalStyle({ style, settings: {} });
+    } catch {
+      /* style defaults are optional */
+    }
+  };
+
+  const saveSubtitleDefault = async () => {
+    const status = $("#finalStyleSaved");
+    try {
+      const style = finalSubtitleStyle();
+      const saved = await api("/api/style/subtitle", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ style }),
+      });
+      if (status) {
+        status.textContent = `Stil implicit salvat: ${saved.style.font} ${saved.style.font_size}px · ${saved.style.color} → ${saved.style.highlight}`;
+        status.className = "sub-progress is-done";
+      }
+      toast("Stilul subtitrării a fost salvat ca implicit pentru proiect.");
+    } catch (error) {
+      if (status) {
+        status.textContent = error.message;
+        status.className = "sub-progress is-error";
+      }
+      toast(error.message, true);
+    }
+  };
+
   const noteStyleChanged = () => {
     const sub = state.final?.subtitles;
     if (!sub || sub.status !== "done") return;
@@ -2579,6 +2637,7 @@
     });
     $("#finalRenderBtn").addEventListener("click", renderFinal);
     $("#finalCueSave").addEventListener("click", saveFinalCues);
+    $("#finalSaveStyleBtn").addEventListener("click", saveSubtitleDefault);
     $("#finalCueAdd").addEventListener("click", () => {
       const container = $("#finalCueEditor");
       const rows = $$("#finalCueEditor .cue-row");
@@ -2647,6 +2706,9 @@
     setWorkflow("edit");
     restoreFormState();
     await connect({ quiet: true });
+    // The project's remembered subtitle style fills the form; the user's own
+    // last edits (localStorage) then win over it.
+    await applyServerSubtitleDefault();
     // Selects filled by the server (format, fonts) only exist now: apply again.
     restoreFormState();
     if (state.fonts) {

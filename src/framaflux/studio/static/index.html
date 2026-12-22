@@ -328,6 +328,7 @@
 
         <div class="stats-grid" id="planStats"></div>
         <div class="warnings hidden" id="planWarnings"></div>
+        <p class="model-note hidden" id="planModelNote"></p>
 
         <div class="card table-card">
           <div class="table-head">
@@ -785,6 +786,7 @@
 
             <div class="final-actions">
               <button class="btn btn-gold" id="finalSaveTextBtn" type="button">Salvează textul</button>
+
               <button class="mini-button mini-text" id="finalLoadTextBtn" type="button">Încarcă fișier .txt/.md</button>
               <input id="finalTextFile" type="file" accept=".txt,.md,text/plain" hidden />
               <span class="sub-progress" id="finalTextStatus" role="status"></span>
@@ -895,8 +897,10 @@
 
             <div class="final-actions">
               <button class="btn btn-gold" id="finalSubsBtn" type="button">Generează subtitrările</button>
+              <button class="mini-button mini-text" id="finalSaveStyleBtn" type="button" title="Ține minte fontul, culorile, majusculele și poziția pentru toate videoclipurile finale">Salvează ca stil implicit</button>
               <span class="sub-progress" id="finalSubsProgress" role="status"></span>
             </div>
+            <span class="sub-progress" id="finalStyleSaved" role="status"></span>
             <div class="warnings hidden" id="finalSubWarnings"></div>
 
             <div class="subtitle-result hidden" id="finalSubsResult">

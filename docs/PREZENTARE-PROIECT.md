@@ -415,6 +415,8 @@ framaflux/
 
 21. ~~Previzualizarea subtitrării: `GET /api/final/projects/{id}/preview.png?t=` (un cadru din sursă cu ASS-ul curent), 4 cadre în Studio, ardere blocată dacă stilul din formular nu corespunde subtitrării generate.~~ ✅ Se vede stilul real înainte de ardere/descărcare.
 
+22. ~~Stil implicit de subtitrare + transparență: „Salvează ca stil implicit" (`PUT /api/style/subtitle`) ține minte fontul, culorile, majusculele și poziția în `style/profile.json`; planul afișează ce model/stil a folosit; 1 test nou.~~ ✅ Stilul ales o dată se aplică la toate videoclipurile finale.
+
 ---
 
 ## 16. Glosar

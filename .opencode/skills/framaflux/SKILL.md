@@ -94,7 +94,10 @@ pipeline through a REST API (`/api/health`, `/api/defaults`, `/api/fonts`,
 `POST /api/projects/{id}/effects`, `GET /api/projects/{id}/effects.json|.html`,
 `POST /api/auth/register|login`, `GET /api/auth/me`, `POST /api/auth/logout`,
 `GET /api/queue`, `DELETE /api/projects/{id}`, `DELETE /api/final/projects/{id}`
-(remove a project and its generated files; refused with 409 while a job runs)
+(remove a project and its generated files; refused with 409 while a job runs),
+`GET /api/style`, `PUT /api/style/subtitle` (remember the chosen subtitle
+style - font, colours, uppercase, position - in `style/profile.json` so every
+final form starts from it; the plan view says which model/style was used)
 plus the final-video (no timeline) flow: `/api/final/uploads`,
 `/api/final/projects[/{id}]` (GET/POST/PATCH), `POST /api/final/projects/{id}/transcribe|subtitles|render`,
 `GET /api/final/projects/{id}/draft.txt|.srt|.ass|.json`, `/subtitles.ass|.srt|.json`,

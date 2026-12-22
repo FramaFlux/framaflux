@@ -61,7 +61,7 @@ from ..premiere import build_fcp7_xml
 from ..render import ffmpeg_filter_path, render_final_video, render_plan
 from ..report import build_plan_report
 from ..scan import VIDEO_EXTENSIONS, probe_clip, scan_folder, write_json
-from ..style import apply_style_to_config, learn_model, load_library
+from ..style import apply_style_to_config, learn_model, load_library, save_library
 from ..subtitles import DEFAULT_STYLE as DEFAULT_SUBTITLE_STYLE
 from ..subtitles import build_subtitles, edit_cues, prepare_style, write_subtitle_bundle
 from ..transcribe import DEFAULT_LANGUAGE as DEFAULT_TRANSCRIBE_LANGUAGE
@@ -346,6 +346,12 @@ class FinalCuesRequest(BaseModel):
     """Manually corrected captions: text and timing, without retranscribing."""
 
     cues: list[CueEdit] = Field(min_length=1, max_length=500)
+
+
+class SubtitleDefaultRequest(BaseModel):
+    """A subtitle style the project should remember as its default."""
+
+    style: dict[str, Any] = Field(default_factory=dict)
 
 
 class FinalTranscribeRequest(BaseModel):
@@ -1236,6 +1242,27 @@ def create_app(
         if cloud_queue is None or user_id is None:
             return {"jobs": []}
         return {"jobs": cloud_queue.jobs_for(user_id)}
+
+    @app.get("/api/style")
+    def get_style_library() -> dict[str, Any]:
+        return {"library": load_library()}
+
+    @app.put("/api/style/subtitle")
+    def set_default_subtitle_style(payload: SubtitleDefaultRequest) -> dict[str, Any]:
+        """Remember a subtitle style (font, colours, case, position...) for every final."""
+        try:
+            style = prepare_style(payload.style, allow_missing_diacritics=True)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        library = load_library() or {"version": 1, "count": 0}
+        library["subtitle"] = {
+            "source": "manual",
+            "kind": "manual",
+            "style": style,
+            "learned_at": _now(),
+        }
+        saved = save_library(library)
+        return {"saved": str(saved), "style": style}
 
     @app.get("/api/projects")
     def list_projects() -> dict[str, Any]:

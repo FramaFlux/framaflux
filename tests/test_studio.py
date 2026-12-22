@@ -1096,3 +1096,41 @@ def test_delete_project_removes_files_and_refuses_busy(
     assert response.json() == {"deleted": project_id}
     assert not project_dir.exists()
     assert client.get(f"/api/projects/{project_id}").status_code == 404
+
+
+def test_subtitle_default_style_endpoint(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library.json"
+    monkeypatch.setenv("FRAMAFLUX_STYLE_LIBRARY", str(library))
+    monkeypatch.setattr(
+        studio_server,
+        "prepare_style",
+        lambda style=None, allow_missing_diacritics=False: normalize_style(style),
+    )
+    empty = client.get("/api/style")
+    assert empty.status_code == 200 and empty.json()["library"] is None
+
+    saved = client.put(
+        "/api/style/subtitle",
+        json={
+            "style": {
+                "font": "Georgia",
+                "font_size": 48,
+                "color": "#0000FF",
+                "highlight": "#00AAFF",
+                "uppercase": True,
+                "position": "top",
+            }
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["style"]["uppercase"] is True
+    payload = client.get("/api/style").json()["library"]
+    assert payload["subtitle"]["style"]["color"] == "#0000FF"
+    assert payload["subtitle"]["style"]["position"] == "top"
+    assert payload["subtitle"]["source"] == "manual"
+    assert library.is_file()
+
+    bad = client.put("/api/style/subtitle", json={"style": {"color": "albastru"}})
+    assert bad.status_code == 422

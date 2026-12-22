@@ -1521,3 +1521,18 @@ h1 {
   font-size: 10px;
   color: var(--muted-2);
 }
+
+/* -- Model/style note in the plan ----------------------------------------- */
+
+.model-note {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(212, 175, 55, 0.05);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.model-note span { color: var(--gold); margin-right: 6px; }
