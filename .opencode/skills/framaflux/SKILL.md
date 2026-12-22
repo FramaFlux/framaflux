@@ -300,7 +300,10 @@ preset and margin), `--margin-v`,
   renders one source frame with the current ASS (no full burn) and the Studio
   shows four of them under the caption editor. Changing font/colour after
   generating disables the burn button until the user regenerates the
-  subtitles (the ASS keeps the old style otherwise). API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  subtitles (the ASS keeps the old style otherwise). The PATCH also accepts
+  `style` (and `allow_missing_diacritics`) to restyle the saved captions
+  without retranscribing or losing corrections - Studio shows "Aplică stilul
+  pe subtitrarea salvată" exactly then. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused

@@ -419,6 +419,8 @@ framaflux/
 
 23. ~~Poziție verticală continuă a subtitrării: `position_y` în stil, `--position-y` în CLI, slider în Studio, ASS cu aliniere jos + MarginV calculat; 1 test nou.~~ ✅ Orice poziție între sus, mijloc și jos.
 
+24. ~~Restilizare fără pierderea corecturilor: `PATCH .../subtitles` cu `style` rescrie ASS/SRT/JSON peste captions-urile corectate, butonul „Aplică stilul pe subtitrarea salvată" apare când stilul diferă, arderea nu mai e blocată.~~ ✅ Poți schimba fontul/culorile fără să regenerezi și fără să pierzi textul corectat.
+
 ---
 
 ## 16. Glosar

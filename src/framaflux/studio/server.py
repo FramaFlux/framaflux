@@ -343,9 +343,15 @@ class CueEdit(BaseModel):
 
 
 class FinalCuesRequest(BaseModel):
-    """Manually corrected captions: text and timing, without retranscribing."""
+    """Manually corrected captions: text and timing, without retranscribing.
+
+    ``style`` optionally restyles the same captions (font, colours, case,
+    position) without touching the text or running Whisper again.
+    """
 
     cues: list[CueEdit] = Field(min_length=1, max_length=500)
+    style: dict[str, Any] | None = None
+    allow_missing_diacritics: bool = False
 
 
 class SubtitleDefaultRequest(BaseModel):
@@ -2200,6 +2206,14 @@ def create_app(
         video = project.get("video") or {}
         duration = float(video.get("duration") or 0.0)
         style = subs.get("style") or {}
+        if payload.style is not None:
+            try:
+                style = prepare_style(
+                    payload.style,
+                    allow_missing_diacritics=payload.allow_missing_diacritics,
+                )
+            except FramaFluxError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         try:
             cues = edit_cues(
                 [cue.model_dump() for cue in payload.cues],
@@ -2214,6 +2228,8 @@ def create_app(
                 "cues": len(cues),
                 "words": sum(len(cue.get("words") or []) for cue in cues),
                 "edited": True,
+                "font": style.get("font"),
+                "highlight_mode": style.get("highlight_mode"),
             }
         )
         outputs = project.get("outputs") or {}
@@ -2241,6 +2257,7 @@ def create_app(
                 {
                     "cues": cues,
                     "cues_total": len(cues),
+                    "style": style,
                     "stats": stats,
                     "stale": False,
                     "edited_at": _now(),

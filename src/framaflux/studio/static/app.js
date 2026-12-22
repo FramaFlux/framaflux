@@ -1681,6 +1681,8 @@
       styleSignature(currentStyle) !== styleSignature(sub.style);
     const subsReady =
       sub?.status === "done" && (sub?.stats?.cues || 0) > 0 && !sub?.stale && !styleChanged;
+    const applyStyleBtn = $("#finalApplyStyleBtn");
+    if (applyStyleBtn) applyStyleBtn.classList.toggle("hidden", !styleChanged);
     if (render?.status === "running") {
       renderBtn.disabled = true;
       renderBtn.innerHTML = 'Se arde... <span aria-hidden="true">…</span>';
@@ -1703,7 +1705,7 @@
       } else if (styleChanged) {
         setFinalProgress(
           "#finalRenderProgress",
-          "Stilul (font/culori) s-a schimbat după generare. Regenerează subtitrările, apoi arde MP4-ul.",
+          "Stilul (font/culori) s-a schimbat după generare. Îl poți aplica pe subtitrarea salvată (fără să pierzi corecturile) sau regenera.",
           "busy"
         );
       } else if (render?.status === "done" && render.stale) {
@@ -1909,6 +1911,32 @@
         "Stilul (font/culori) s-a schimbat după generare. Regenerează subtitrările, apoi arde MP4-ul.",
         "busy"
       );
+    }
+  };
+
+  const applyStyleToSavedCues = async () => {
+    const sub = state.final?.subtitles;
+    if (!state.final?.id || !sub?.cues?.length) return;
+    try {
+      const project = await api(
+        `/api/final/projects/${encodeURIComponent(state.final.id)}/subtitles`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cues: sub.cues.map((cue) => ({
+              start: cue.start,
+              end: cue.end,
+              text: cue.text,
+            })),
+            style: finalSubtitleStyle(),
+          }),
+        }
+      );
+      refreshFinalUI(project);
+      toast("Stilul a fost aplicat pe subtitrarea salvată.");
+    } catch (error) {
+      toast(error.message, true);
     }
   };
 
@@ -2685,6 +2713,7 @@
     $("#finalRenderBtn").addEventListener("click", renderFinal);
     $("#finalCueSave").addEventListener("click", saveFinalCues);
     $("#finalSaveStyleBtn").addEventListener("click", saveSubtitleDefault);
+    $("#finalApplyStyleBtn").addEventListener("click", applyStyleToSavedCues);
     // Clicking the add button moves the focus to it, so remember the row the
     // user was working in (focusin) and insert next to that one.
     let lastCueRow = null;

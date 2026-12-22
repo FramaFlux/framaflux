@@ -401,6 +401,38 @@ def test_final_local_project_flow_matches_naming_and_guards(
     for word in ("Salut,", "copii", "corectat!"):
         assert word in corrected_ass
 
+    # Restyle the saved captions without retranscribing or losing corrections.
+    restyled = client.patch(
+        f"/api/final/projects/{project_id}/subtitles",
+        json={
+            "cues": [{"start": 0.5, "end": 2.0, "text": "Salut, copii corectat!"}],
+            "style": {
+                "font": "Arial",
+                "font_size": 48,
+                "color": "#0000FF",
+                "highlight": "#00AAFF",
+                "uppercase": True,
+                "position_y": 0.3,
+            },
+        },
+    )
+    assert restyled.status_code == 200, restyled.text
+    restyled_body = restyled.json()
+    assert restyled_body["subtitles"]["style"]["color"] == "#0000FF"
+    assert restyled_body["subtitles"]["style"]["uppercase"] is True
+    assert [cue["text"] for cue in restyled_body["subtitles"]["cues"]] == [
+        "Salut, copii corectat!"
+    ]
+    restyled_ass = client.get(f"/api/final/projects/{project_id}/subtitles.ass").text
+    style_line = next(line for line in restyled_ass.splitlines() if line.startswith("Style:"))
+    fields = style_line.split(",")
+    assert fields[3] == "&H00FFAA00"  # Primary = highlight #00AAFF (ASS is BGR)
+    assert fields[4] == "&H00FF0000"  # Secondary = base #0000FF
+    assert fields[18] == "2"
+    assert int(fields[21]) == round(720 * 0.7 - 48 * 0.55)
+    for word in ("SALUT,", "COPII", "CORECTAT!"):
+        assert word in restyled_ass
+
     reversed_times = client.patch(
         f"/api/final/projects/{project_id}/subtitles",
         json={"cues": [{"start": 3.0, "end": 1.0, "text": "invers"}]},

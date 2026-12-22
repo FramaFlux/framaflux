@@ -77,7 +77,9 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   player, textul și timpii fiecărui rând pot fi corectați manual în Studio
   (MP4-ul vechi e marcat învechit și ascuns până îl rearzi), iar subtitrarea
   actuală se vede pe cadre fără să arzi tot MP4-ul. Dacă schimbi fontul sau
-  culorile după generare, arderea e blocată până regenerezi subtitrarea.
+  culorile după generare, arderea e blocată până regenerezi subtitrarea **sau**
+  apeși „Aplică stilul pe subtitrarea salvată" (rescrie ASS-ul cu stilul nou,
+  păstrând textul și timpii corectați).
 - **Efecte și titluri** — flash, zoom punch-in și titlu animat, puse pe bătaie și
   randate cu HyperFrames (HTML → MP4); proiectul HyperFrames generat rămâne
   editabil. `framaflux effects <plan.json>`, `framaflux render <plan.json> --effects`
