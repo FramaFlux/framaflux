@@ -2767,6 +2767,12 @@
       populateFontSelect($("#subFont").value);
       populateFinalFontSelect($("#finalFont").value);
     }
+    // Restored values are set programmatically (no input event): re-check the
+    // forms so the buttons enable without retyping anything.
+    validateForm();
+    validateFinalForm();
+    syncSubtitlePreview();
+    syncFinalStylePreview();
   };
 
   boot();
