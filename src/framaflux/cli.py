@@ -203,6 +203,12 @@ def _add_style_arguments(parser: argparse.ArgumentParser) -> None:
         "--position", choices=("bottom", "middle", "top"), default=DEFAULT_STYLE["position"], help="Poziția."
     )
     parser.add_argument(
+        "--position-y",
+        type=float,
+        default=None,
+        help="Poziția fină pe verticală, 0 (sus) – 1 (jos); ex. 0.35 între mijloc și sus.",
+    )
+    parser.add_argument(
         "--margin-v", type=int, default=DEFAULT_STYLE["margin_v"], help="Distanța de marginea verticală."
     )
     parser.add_argument(
@@ -239,6 +245,8 @@ def _style_from_args(args: argparse.Namespace) -> dict[str, Any]:
     }
     if args.bold is not None:
         style["bold"] = args.bold
+    if args.position_y is not None:
+        style["position_y"] = args.position_y
     if args.uppercase:
         style["uppercase"] = True
     return style
@@ -654,6 +662,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_subtitles.add_argument(
         "--margin-v", type=int, default=DEFAULT_STYLE["margin_v"], help="Distanța de marginea verticală (implicit 90)."
+    )
+    p_subtitles.add_argument(
+        "--position-y",
+        type=float,
+        help="Poziția fină pe verticală, 0 (sus) – 1 (jos); ex. 0.35 între mijloc și sus.",
     )
     p_subtitles.add_argument(
         "--highlight-mode",
@@ -1445,6 +1458,8 @@ def _cmd_subtitles(args: argparse.Namespace) -> int:
         style["position"] = args.position
     if args.margin_v is not None:
         style["margin_v"] = args.margin_v
+    if args.position_y is not None:
+        style["position_y"] = args.position_y
     if args.highlight_mode is not None:
         style["highlight_mode"] = args.highlight_mode
     if args.uppercase:

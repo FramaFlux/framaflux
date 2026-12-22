@@ -501,6 +501,24 @@ def test_render_burns_subtitles_into_video(tmp_path: Path) -> None:
     assert bright_burned > bright_clean + 100
 
 
+def test_position_y_places_subtitles_between_presets() -> None:
+    style = {**DEFAULT_STYLE, "position_y": 0.35, "font_size": 60}
+    ass = build_ass([], style, 1080, 1920)
+    line = next(item for item in ass.splitlines() if item.startswith("Style:"))
+    fields = line.split(",")
+    assert fields[18] == "2"  # bottom alignment, pushed up by MarginV
+    assert int(fields[21]) == round(1920 * (1 - 0.35) - 60 * 0.55)
+
+    # Without position_y the preset alignment and margin are kept.
+    preset = build_ass([], {**DEFAULT_STYLE, "position": "middle"}, 1080, 1920)
+    preset_line = next(item for item in preset.splitlines() if item.startswith("Style:"))
+    assert preset_line.split(",")[18] == "5"
+
+    assert normalize_style({"position_y": 0.2})["position_y"] == 0.2
+    with pytest.raises(FramaFluxError, match="position_y"):
+        normalize_style({"position_y": 1.5})
+
+
 def test_edit_cues_rebuilds_words_and_validates() -> None:
     from framaflux.subtitles import edit_cues, retime_words, words_from_text
 

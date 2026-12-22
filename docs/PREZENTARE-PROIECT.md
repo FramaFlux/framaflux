@@ -417,6 +417,8 @@ framaflux/
 
 22. ~~Stil implicit de subtitrare + transparență: „Salvează ca stil implicit" (`PUT /api/style/subtitle`) ține minte fontul, culorile, majusculele și poziția în `style/profile.json`; planul afișează ce model/stil a folosit; 1 test nou.~~ ✅ Stilul ales o dată se aplică la toate videoclipurile finale.
 
+23. ~~Poziție verticală continuă a subtitrării: `position_y` în stil, `--position-y` în CLI, slider în Studio, ASS cu aliniere jos + MarginV calculat; 1 test nou.~~ ✅ Orice poziție între sus, mijloc și jos.
+
 ---
 
 ## 16. Glosar

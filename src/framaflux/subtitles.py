@@ -53,6 +53,7 @@ DEFAULT_STYLE: dict[str, Any] = {
     "outline": 4.0,
     "shadow": 2.0,
     "position": "bottom",
+    "position_y": None,
     "margin_v": 90,
     "max_chars": 40,
     "max_words": 6,
@@ -136,6 +137,10 @@ def normalize_style(style: dict[str, Any] | None = None) -> dict[str, Any]:
         raise FramaFluxError(
             f"Modul de evidențiere „{mode}” nu este acceptat. Alege: {', '.join(HIGHLIGHT_MODES)}."
         )
+    raw_y = merged.get("position_y")
+    position_y = (
+        None if raw_y is None or raw_y == "" else _number(merged, "position_y", 0.02, 0.98)
+    )
     return {
         "font": font,
         "font_size": _number(merged, "font_size", 12, 300, integer=True),
@@ -147,6 +152,7 @@ def normalize_style(style: dict[str, Any] | None = None) -> dict[str, Any]:
         "outline": _number(merged, "outline", 0, 20),
         "shadow": _number(merged, "shadow", 0, 20),
         "position": position,
+        "position_y": position_y,
         "margin_v": _number(merged, "margin_v", 0, 2000, integer=True),
         "max_chars": _number(merged, "max_chars", 8, 160, integer=True),
         "max_words": _number(merged, "max_words", 1, 24, integer=True),
@@ -553,17 +559,28 @@ def edit_cues(
     return result
 
 
-def _style_line(style: dict[str, Any], *, title: str = "") -> str:
+def _style_line(
+    style: dict[str, Any], *, title: str = "", height: int | None = None
+) -> str:
     st = normalize_style(style)
     base = parse_color(st["color"], "culoarea de bază")
     highlight = parse_color(st["highlight"], "culoarea de evidențiere")
     outline = parse_color(st["outline_color"], "contur")
-    align = ALIGNMENTS[st["position"]]
+    if st.get("position_y") is not None and height:
+        # Any vertical spot: keep bottom alignment and push the line up with
+        # MarginV, so intermediate positions (e.g. between middle and top) work.
+        canvas = max(160, int(height))
+        margin = canvas * (1.0 - float(st["position_y"])) - float(st["font_size"]) * 0.55
+        margin_v = round(min(max(0.0, margin), canvas - float(st["font_size"])))
+        align = 2
+    else:
+        align = ALIGNMENTS[st["position"]]
+        margin_v = int(st["margin_v"])
     return (
         f"Style: {STYLE_NAME},{st['font']},{st['font_size']},{ass_color(highlight)},"
         f"{ass_color(base)},{ass_color(outline)},&H80000000,{-1 if st['bold'] else 0},"
         f"{-1 if st['italic'] else 0},0,0,100,100,0,0,1,{st['outline']:g},{st['shadow']:g},"
-        f"{align},60,60,{st['margin_v']},1"
+        f"{align},60,60,{margin_v},1"
     )
 
 
@@ -595,7 +612,7 @@ def build_ass(
             "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
             "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
-        _style_line(st),
+        _style_line(st, height=height),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

@@ -1536,3 +1536,19 @@ h1 {
   color: var(--muted);
 }
 .model-note span { color: var(--gold); margin-right: 6px; }
+
+/* -- Fine vertical position slider --------------------------------------- */
+
+.input-range { gap: 8px; }
+.input-range input[type="range"] {
+  flex: 1;
+  min-width: 90px;
+  accent-color: var(--gold);
+}
+.input-range span {
+  min-width: 38px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}

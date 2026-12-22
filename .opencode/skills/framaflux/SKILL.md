@@ -252,7 +252,9 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
   `highlight_mode`: `jump` (classic karaoke, spoken word switches to highlight
   and stays), `sweep` (`\kf` fill), `active` (spoken word turns highlight then
   returns to base). Word timing comes from Whisper, clamped per segment. Other
-  style options: `--font-size 62`, `--position bottom|middle|top`, `--margin-v`,
+  style options: `--font-size 62`, `--position bottom|middle|top`, `--position-y 0..1`
+(continuous vertical spot, e.g. 0.35 between middle and top; overrides the
+preset and margin), `--margin-v`,
   `--bold/--no-bold`, `--italic`, `--uppercase`, `--max-chars 40`,
   `--max-words 6`, `--outline`, `--shadow`. Colours accept `#RRGGBB`.
 - **Legacy plan outputs** — `output/<slug>_subtitles.ass`, `.srt`, `.json`

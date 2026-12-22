@@ -44,6 +44,8 @@
     finalPollTimer: null,
     finalBusy: false,
     finalStyleApplied: false,
+    subPositionYDirty: false,
+    finalPositionYDirty: false,
     finalPrev: { transcript: null, subtitles: null, render: null },
   };
 
@@ -863,6 +865,44 @@
     return `#${digits.toUpperCase()}`;
   };
 
+  // Fine vertical placement: the slider sends an exact position_y while the
+  // select stays a quick preset ("auto" = the old alignment + margin).
+  const positionSliderValue = (position) =>
+    position === "top" ? 8 : position === "middle" ? 50 : 92;
+
+  const bindPositionSlider = (selectSel, sliderSel, valueSel, flagKey) => {
+    const select = $(selectSel);
+    const slider = $(sliderSel);
+    const value = $(valueSel);
+    if (!select || !slider || !value) return;
+    slider.addEventListener("input", () => {
+      state[flagKey] = true;
+      value.textContent = `${slider.value}%`;
+    });
+    select.addEventListener("change", () => {
+      state[flagKey] = false;
+      slider.value = positionSliderValue(select.value);
+      value.textContent = "auto";
+    });
+  };
+
+  const applyPositionSlider = (selectSel, sliderSel, valueSel, style, flagKey) => {
+    const select = $(selectSel);
+    const slider = $(sliderSel);
+    const value = $(valueSel);
+    if (!select || !slider || !value) return;
+    if (style?.position_y != null) {
+      slider.value = Math.round(Number(style.position_y) * 100);
+      state[flagKey] = true;
+      value.textContent = `${slider.value}%`;
+    } else {
+      state[flagKey] = false;
+      select.value = style?.position || select.value;
+      slider.value = positionSliderValue(select.value);
+      value.textContent = "auto";
+    }
+  };
+
   const setColorPair = (colorId, hexId, value) => {
     const norm = normHex(value);
     if (!norm) return;
@@ -990,6 +1030,7 @@
       outline: num($("#subOutline").value, 4),
       shadow: num($("#subShadow").value, 2),
       position: $("#subPosition").value,
+      position_y: state.subPositionYDirty ? num($("#subPositionY").value, 50) / 100 : undefined,
       margin_v: defaults.margin_v ?? 90,
       max_chars: defaults.max_chars ?? 40,
       max_words: Math.round(num($("#subMaxWords").value, 6)),
@@ -1266,6 +1307,7 @@
     if (style.highlight) setColorPair("#subHighlight", "#subHighlightHex", style.highlight);
     if (style.font_size) $("#subSize").value = style.font_size;
     if (style.position) $("#subPosition").value = style.position;
+    applyPositionSlider("#subPosition", "#subPositionY", "#subPositionYValue", style, "subPositionYDirty");
     if (style.highlight_mode) $("#subMode").value = style.highlight_mode;
     $("#subCase").value = style.uppercase ? "upper" : "normal";
     if (style.max_words) $("#subMaxWords").value = style.max_words;
@@ -1383,6 +1425,7 @@
       outline: num($("#finalOutline").value, 4),
       shadow: num($("#finalShadow").value, 2),
       position: $("#finalPosition").value,
+      position_y: state.finalPositionYDirty ? num($("#finalPositionY").value, 50) / 100 : undefined,
       margin_v: defaults.margin_v ?? 90,
       max_chars: defaults.max_chars ?? 40,
       max_words: Math.round(num($("#finalMaxWords").value, 6)),
@@ -1415,6 +1458,7 @@
     if (style.highlight) setColorPair("#finalHighlight", "#finalHighlightHex", style.highlight);
     if (style.font_size) $("#finalSize").value = style.font_size;
     if (style.position) $("#finalPosition").value = style.position;
+    applyPositionSlider("#finalPosition", "#finalPositionY", "#finalPositionYValue", style, "finalPositionYDirty");
     if (style.highlight_mode) $("#finalMode").value = style.highlight_mode;
     $("#finalCase").value = style.uppercase ? "upper" : "normal";
     if (style.max_words) $("#finalMaxWords").value = style.max_words;
@@ -1782,6 +1826,7 @@
       color: style?.color,
       highlight: style?.highlight,
       position: style?.position,
+      position_y: style?.position_y,
       highlight_mode: style?.highlight_mode,
       uppercase: style?.uppercase,
       max_words: style?.max_words,
@@ -2487,6 +2532,8 @@
     $("#fxEnabled")?.addEventListener("change", updateRenderButton);
     wireColorPair("#subColor", "#subColorHex");
     wireColorPair("#subHighlight", "#subHighlightHex");
+    bindPositionSlider("#subPosition", "#subPositionY", "#subPositionYValue", "subPositionYDirty");
+    bindPositionSlider("#finalPosition", "#finalPositionY", "#finalPositionYValue", "finalPositionYDirty");
     $("#backToSourceBtn").addEventListener("click", resetToSource);
     $("#backToPlanBtn").addEventListener("click", () => {
       if (state.project?.plan) showProject(state.project);

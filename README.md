@@ -65,8 +65,9 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   cuvânt (implicit `medium`, fallback CPU dacă GPU-ul nu merge). Alegi fontul
   (catalogul verifică diacriticele românești `ă â î ș ț`), culoarea de bază și
   culoarea cuvântului rostit; cuvântul se colorează exact când este pronunțat
-  (karaoke clasic, umplere lină sau doar cuvântul activ). Subtitrările se pot
-  descărca `.ass`/`.srt` sau se ard direct în MP4.
+  (karaoke clasic, umplere lină sau doar cuvântul activ). Poziția pe verticală
+  e continuă (slider 0–100%, între sus, mijloc și jos), pe lângă preseturi.
+  Subtitrările se pot descărca `.ass`/`.srt` sau se ard direct în MP4.
 - **Video final după Premiere** — FramaFlux randează montajul curat; tu îl editezi
   în Premiere Pro 2019 și întorci videoul final. FramaFlux poate genera întâi un
   draft `.txt` editabil, tu îl corectezi (sau lipești textul exact), iar
@@ -104,7 +105,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 159 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 160 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
