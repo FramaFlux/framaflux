@@ -409,6 +409,8 @@ framaflux/
 
 18. ~~Modelul ca input direct: `--model` la `plan`/`auto` și câmpul „Video model pentru stil" în Studio; învățat o singură dată înainte de plan, stilul aplicat automat, 3 teste noi.~~ ✅ Aceeași linie de cale ca la clipuri și piesă, fără comenzi separate.
 
+19. ~~Corecturi manuale pe subtitrarea finală: rânduri editabile (text + timpi) în Studio, `PATCH /api/final/projects/{id}/subtitles` care rescrie ASS/SRT/JSON fără retranscriere, MP4 vechi marcat învechit și ascuns până la re-ardere, previzualizare în player înainte de descărcare, 1 test nou + extindere.~~ ✅ Utilizatorul poate prinde și corecta greșelile înainte de a descărca.
+
 ---
 
 ## 16. Glosar

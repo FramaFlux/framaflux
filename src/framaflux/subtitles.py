@@ -465,6 +465,94 @@ def karaoke_ass_text(
     return "".join(parts)
 
 
+def words_from_text(text: str, start: float, end: float) -> list[dict[str, Any]]:
+    """Spread a caption's words over its window, proportionally to their length."""
+    tokens = [token for token in str(text).split() if token]
+    if not tokens:
+        return []
+    span = max(0.02, float(end) - float(start))
+    weights = [max(1, len(token)) for token in tokens]
+    total = float(sum(weights))
+    words: list[dict[str, Any]] = []
+    cursor = float(start)
+    for token, weight in zip(tokens, weights, strict=True):
+        length = span * weight / total
+        words.append(
+            {"start": round(cursor, 3), "end": round(cursor + length, 3), "text": token}
+        )
+        cursor += length
+    words[-1]["end"] = round(float(end), 3)
+    return words
+
+
+def retime_words(words: list[dict[str, Any]], start: float, end: float) -> list[dict[str, Any]]:
+    """Scale existing word timings into a new [start, end] window."""
+    if not words:
+        return words_from_text("", start, end)
+    first = float(words[0].get("start") or 0.0)
+    last = float(words[-1].get("end") or first)
+    span = max(1e-6, last - first)
+    target = max(0.02, float(end) - float(start))
+    ratio = target / span
+    return [
+        {
+            **word,
+            "start": round(float(start) + (float(word.get("start") or first) - first) * ratio, 3),
+            "end": round(float(start) + (float(word.get("end") or first) - first) * ratio, 3),
+        }
+        for word in words
+    ]
+
+
+def edit_cues(
+    edits: list[dict[str, Any]],
+    old_cues: list[dict[str, Any]] | None = None,
+    duration: float | None = None,
+) -> list[dict[str, Any]]:
+    """Validate user-edited caption rows and rebuild their word timings.
+
+    Each edit is ``{start, end, text}``. When the text of a row is unchanged,
+    its Whisper word timings are kept and only scaled to the new window;
+    otherwise the words are spread over the window. Rows are returned sorted.
+    """
+    previous = list(old_cues or [])
+    result: list[dict[str, Any]] = []
+    for index, edit in enumerate(edits):
+        try:
+            start = float(edit.get("start"))
+            end = float(edit.get("end"))
+        except (TypeError, ValueError) as exc:
+            raise FramaFluxError(f"Rândul {index + 1}: timpii nu sunt numerici.") from exc
+        text = " ".join(str(edit.get("text") or "").split())
+        if not text:
+            raise FramaFluxError(f"Rândul {index + 1}: textul este gol.")
+        if duration:
+            end = min(end, float(duration))
+            start = min(start, max(0.0, float(duration) - 0.02))
+        if end <= start:
+            raise FramaFluxError(
+                f"Rândul {index + 1}: sfârșitul ({end:.2f}s) trebuie să fie după început ({start:.2f}s)."
+            )
+        old = previous[index] if index < len(previous) else None
+        old_text = " ".join(str((old or {}).get("text") or "").split())
+        words = (
+            retime_words(list(old.get("words") or []), start, end)
+            if old is not None and old_text == text and old.get("words")
+            else words_from_text(text, start, end)
+        )
+        result.append(
+            {
+                "start": round(start, 3),
+                "end": round(end, 3),
+                "text": text,
+                "words": words,
+                "edited": True,
+            }
+        )
+    result.sort(key=lambda cue: (cue["start"], cue["end"]))
+    return result
+
+
 def _style_line(style: dict[str, Any], *, title: str = "") -> str:
     st = normalize_style(style)
     base = parse_color(st["color"], "culoarea de bază")

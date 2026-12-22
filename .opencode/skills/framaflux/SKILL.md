@@ -283,7 +283,14 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
   marks generated subtitles/render stale and blocks burning (409) until
   regenerated; text edits, transcription, subtitle generation and render are
   refused (409) while a job runs; drafts don't include plan/timeline. Legacy
-  API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  The generated final subtitles can be corrected by hand: the Studio shows an
+  editable row per caption (start seconds, end seconds, text) and
+  `PATCH /api/final/projects/{id}/subtitles` with `{"cues": [{start, end, text}]}`
+  rewrites ASS/SRT/JSON (unchanged text keeps its Whisper word timings, scaled to
+  the new window; changed text spreads new words) without retranscribing. The
+  previously burned MP4 is marked stale: its URL is hidden and `/video` answers
+  409 until re-burned - the user previews the new MP4 in the Studio before
+  downloading it. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused

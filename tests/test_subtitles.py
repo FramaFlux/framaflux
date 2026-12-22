@@ -499,3 +499,33 @@ def test_render_burns_subtitles_into_video(tmp_path: Path) -> None:
     bright_clean = sum(1 for i in range(0, len(frames["clean"]), 3) if frames["clean"][i] > 200)
     assert bright_burned > 150
     assert bright_burned > bright_clean + 100
+
+
+def test_edit_cues_rebuilds_words_and_validates() -> None:
+    from framaflux.subtitles import edit_cues, retime_words, words_from_text
+
+    words = words_from_text("unu doi", 0.0, 2.0)
+    assert [w["text"] for w in words] == ["unu", "doi"]
+    assert words[0]["start"] == 0.0 and words[-1]["end"] == 2.0
+    assert words[0]["end"] == pytest.approx(1.0)  # equal token lengths -> equal halves
+    assert words[0]["end"] == pytest.approx(words[1]["start"])
+
+    old = [{"start": 0.0, "end": 2.0, "text": "unu doi", "words": words}]
+    kept = edit_cues([{"start": 1.0, "end": 3.0, "text": "unu doi"}], old)
+    assert kept[0]["words"][0]["start"] == pytest.approx(1.0)
+    assert kept[0]["words"][-1]["end"] == pytest.approx(3.0)
+    changed = edit_cues([{"start": 1.0, "end": 3.0, "text": "altele"}], old)
+    assert [w["text"] for w in changed[0]["words"]] == ["altele"]
+
+    with pytest.raises(FramaFluxError, match="gol"):
+        edit_cues([{"start": 0, "end": 1, "text": "  "}])
+    with pytest.raises(FramaFluxError, match="după început"):
+        edit_cues([{"start": 2, "end": 1, "text": "x"}])
+    clamped = edit_cues([{"start": 5.5, "end": 9.0, "text": "lung"}], [], duration=6.0)
+    assert clamped[0]["end"] == 6.0
+    ordered = edit_cues(
+        [{"start": 2, "end": 3, "text": "b"}, {"start": 0, "end": 1, "text": "a"}]
+    )
+    assert [cue["text"] for cue in ordered] == ["a", "b"]
+    assert retime_words([], 1.0, 2.0) == []
+

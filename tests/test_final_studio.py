@@ -361,6 +361,49 @@ def test_final_local_project_flow_matches_naming_and_guards(final_studio) -> Non
     )
     assert source.read_bytes() == b"source-video-bytes"
 
+    # Manual corrections: text and timing are editable without retranscribing,
+    # and the old MP4 becomes stale (hidden and refused) until re-burned.
+    corrected = client.patch(
+        f"/api/final/projects/{project_id}/subtitles",
+        json={"cues": [{"start": 0.5, "end": 2.0, "text": "Salut, copii corectat!"}]},
+    )
+    assert corrected.status_code == 200, corrected.text
+    corrected_body = corrected.json()
+    assert corrected_body["subtitles"]["stats"]["edited"] is True
+    assert corrected_body["subtitles"]["cues"][0]["text"] == "Salut, copii corectat!"
+    assert corrected_body["subtitles"]["cues"][0]["words"]
+    assert corrected_body["subtitles"]["stale"] is False
+    assert corrected_body["render"]["stale"] is True
+    assert "video_url" not in corrected_body and "download_url" not in corrected_body
+    assert client.get(f"/api/final/projects/{project_id}/video").status_code == 409
+    corrected_ass = client.get(f"/api/final/projects/{project_id}/subtitles.ass").text
+    # The ASS carries karaoke tags between words; the corrected text is inside.
+    for word in ("Salut,", "copii", "corectat!"):
+        assert word in corrected_ass
+
+    reversed_times = client.patch(
+        f"/api/final/projects/{project_id}/subtitles",
+        json={"cues": [{"start": 3.0, "end": 1.0, "text": "invers"}]},
+    )
+    assert reversed_times.status_code == 422
+    assert "după început" in reversed_times.json()["detail"]
+    assert (
+        client.patch(f"/api/final/projects/{project_id}/subtitles", json={"cues": []}).status_code
+        == 422
+    )
+
+    # Re-burning picks up the corrected ASS and clears the stale flag.
+    reburn = client.post(
+        f"/api/final/projects/{project_id}/render", json={"crf": 20, "preset": "ultrafast"}
+    )
+    assert reburn.status_code == 200, reburn.text
+    reburned = _wait_for(
+        client,
+        f"/api/final/projects/{project_id}",
+        lambda p: p["render"]["status"] == "done" and p["render"].get("stale") is False,
+    )
+    assert reburned["video_url"].endswith("/video")
+
     # Renaming after render changes only the derived output names.
     renamed = client.patch(f"/api/final/projects/{project_id}", json={"name": "colindatori-sc-96 final 2"})
     assert renamed.status_code == 200

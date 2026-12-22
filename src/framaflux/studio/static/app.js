@@ -1533,6 +1533,7 @@
         link("#finalSubSrt", sub.srt_url, outputs.srt || "subtitrari.srt");
         link("#finalSubJson", sub.json_url, outputs.json || "subtitrari.json");
         fillCuePreview($("#finalSubCues"), $("#finalSubNote"), sub.cues || [], sub.cues_total, style);
+        renderFinalCueEditor(sub);
         if (sub.stale) {
           subWarnings.push(
             "Textul s-a schimbat după generarea subtitrărilor; regenerează-le înainte de ardere."
@@ -1567,6 +1568,13 @@
           render.error || "Eroare necunoscută la FFmpeg."
         )}</li></ul>`;
         renderResult.classList.add("hidden");
+      } else if (render?.status === "done" && render.stale) {
+        renderResult.classList.add("hidden");
+        setFinalProgress(
+          "#finalRenderProgress",
+          "Subtitrările au fost corectate după ardere. Re-arde într-un MP4 nou ca să vezi versiunea finală.",
+          "busy"
+        );
       } else if (render?.status === "done" && render.result?.output) {
         const result = render.result;
         setFinalProgress(
@@ -1645,6 +1653,70 @@
       }
     }
     state.finalPrev = cur;
+  };
+
+  const cueRowHtml = (cue, index) => `
+    <div class="cue-row" data-cue>
+      <input class="cue-time" type="number" min="0" step="0.01" value="${Number(cue.start || 0).toFixed(2)}" data-field="start" aria-label="Început rând ${index + 1}" />
+      <span class="cue-arrow" aria-hidden="true">→</span>
+      <input class="cue-time" type="number" min="0" step="0.01" value="${Number(cue.end || 0).toFixed(2)}" data-field="end" aria-label="Sfârșit rând ${index + 1}" />
+      <input class="cue-text" type="text" value="${escapeHtml(cue.text || "")}" data-field="text" aria-label="Text rând ${index + 1}" />
+      <button class="cue-remove" type="button" data-remove title="Șterge rândul" aria-label="Șterge rândul">✕</button>
+    </div>`;
+
+  const renderFinalCueEditor = (sub) => {
+    const container = $("#finalCueEditor");
+    if (!container) return;
+    const cues = sub?.cues || [];
+    const total = sub?.cues_total ?? cues.length;
+    if (!cues.length) {
+      container.innerHTML = "";
+      return;
+    }
+    if (total > cues.length) {
+      container.innerHTML = `<p class="field-hint">Sunt ${total} rânduri; interfața afișează ${cues.length}. Corectează-le direct în fișierul JSON descărcat.</p>`;
+      return;
+    }
+    container.innerHTML = cues.map(cueRowHtml).join("");
+    $("#finalCueAdd").disabled = cues.length >= 200;
+  };
+
+  const collectFinalCues = () =>
+    $$("#finalCueEditor .cue-row")
+      .map((row) => ({
+        start: num(row.querySelector('[data-field="start"]').value, 0),
+        end: num(row.querySelector('[data-field="end"]').value, 0),
+        text: row.querySelector('[data-field="text"]').value.trim(),
+      }))
+      .filter((cue) => cue.text);
+
+  const saveFinalCues = async () => {
+    if (!state.final?.id) return;
+    const cues = collectFinalCues();
+    if (!cues.length) {
+      toast("Adaugă cel puțin un rând cu text.", true);
+      return;
+    }
+    const button = $("#finalCueSave");
+    button.disabled = true;
+    setFinalProgress("#finalCueStatus", "Salvez corecturile...", "busy");
+    try {
+      const project = await api(
+        `/api/final/projects/${encodeURIComponent(state.final.id)}/subtitles`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cues }),
+        }
+      );
+      refreshFinalUI(project);
+      setFinalProgress("#finalCueStatus", "Salvat. Re-arde MP4-ul pentru versiunea finală.", "done");
+      toast("Subtitrările au fost corectate. Re-arde MP4-ul.");
+    } catch (error) {
+      setFinalProgress("#finalCueStatus", error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
   };
 
   const startFinalPolling = () => {
@@ -2342,6 +2414,21 @@
     wireColorPair("#finalHighlight", "#finalHighlightHex", syncFinalStylePreview);
     $("#finalSubsBtn").addEventListener("click", generateFinalSubtitles);
     $("#finalRenderBtn").addEventListener("click", renderFinal);
+    $("#finalCueSave").addEventListener("click", saveFinalCues);
+    $("#finalCueAdd").addEventListener("click", () => {
+      const container = $("#finalCueEditor");
+      const rows = $$("#finalCueEditor .cue-row");
+      const last = rows[rows.length - 1];
+      const start = last ? num(last.querySelector('[data-field="end"]').value, 0) : 0;
+      container.insertAdjacentHTML(
+        "beforeend",
+        cueRowHtml({ start, end: start + 2, text: "" }, rows.length)
+      );
+    });
+    $("#finalCueEditor").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-remove]");
+      if (button) button.closest(".cue-row").remove();
+    });
     $("#finalResetBtn").addEventListener("click", resetFinal);
     $$("#finalSteps .final-step").forEach((link) => {
       link.addEventListener("click", () => {
