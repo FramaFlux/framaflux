@@ -167,6 +167,19 @@ def test_apply_style_to_config_sets_format_pacing_and_effects() -> None:
     assert calm_cfg["effects"]["flash"]["enabled"] is False
     assert calm_cfg["effects"]["zoom"]["enabled"] is False
 
+    # A reference with no cuts (median = whole video) must not create huge segments.
+    no_cuts = merge_profiles(
+        [
+            _profile(
+                shots={"count": 1, "median": 44.5, "mean": 44.5, "min": 44.5, "max": 44.5, "fast_ratio": 0.0, "cuts_per_second": 0.0},
+            )
+        ]
+    )
+    clamped = apply_style_to_config(copy.deepcopy(DEFAULT_CONFIG), no_cuts)
+    assert clamped["timeline"]["min_clip_seconds"] == DEFAULT_CONFIG["timeline"]["min_clip_seconds"]
+    assert clamped["timeline"]["max_clip_seconds"] == DEFAULT_CONFIG["timeline"]["max_clip_seconds"]
+    assert clamped["effects"]["title"]["duration"] == DEFAULT_CONFIG["effects"]["title"]["duration"]
+
     # The profile travels into the plan so a plan stays reproducible.
     folder = Path(".")
     scan = {
@@ -426,6 +439,42 @@ def test_analyze_real_reel_and_folder(tmp_path: Path) -> None:
 
 
 @needs_ffmpeg
+def test_auto_learn_learns_once_and_remembers_after_deletion(tmp_path: Path) -> None:
+    from framaflux.style import auto_learn, load_library
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    library = tmp_path / "style" / "profile.json"
+    _make_reel(inbox / "model1.mp4")
+
+    first = auto_learn(inbox, library, with_beats=False)
+    assert first["learned"] == 1 and first["files"] == ["model1.mp4"]
+    assert load_library(library)["count"] == 1
+
+    # Running again (or adding the same file under another name) learns nothing new.
+    again = auto_learn(inbox, library, with_beats=False)
+    assert again["learned"] == 0 and again["skipped"] == 1
+    (inbox / "copie.mp4").write_bytes((inbox / "model1.mp4").read_bytes())
+    renamed = auto_learn(inbox, library, with_beats=False)
+    assert renamed["learned"] == 0 and renamed["skipped"] == 2
+
+    # Delete the video, add a different one: the old knowledge is kept.
+    (inbox / "model1.mp4").unlink()
+    (inbox / "copie.mp4").unlink()
+    _make_reel(inbox / "model2.mp4", seconds=1.5)
+    third = auto_learn(inbox, library, with_beats=False)
+    assert third["learned"] == 1 and third["files"] == ["model2.mp4"]
+    learned = load_library(library)
+    assert learned["count"] == 2
+    files = [ref["file"] for ref in learned["references"]]
+    assert "model1.mp4" in files and "model2.mp4" in files
+
+    # And with the new video deleted too, the library is still there.
+    (inbox / "model2.mp4").unlink()
+    assert load_library(library)["count"] == 2
+
+
+@needs_ffmpeg
 def test_analyze_reel_reads_tempo_from_mp4_audio(tmp_path: Path) -> None:
     pytest.importorskip("librosa")
     video = tmp_path / "reel.mp4"
@@ -529,3 +578,12 @@ def test_style_cli_learns_and_plan_auto_applies(tmp_path: Path, monkeypatch, cap
     plan = json.loads(out.read_text(encoding="utf-8"))
     assert plan["style"]["count"] == 2
     assert (plan["project"]["width"], plan["project"]["height"]) == (1920, 1080)
+
+    # Without --style, the learned library is applied automatically...
+    automatic = tmp_path / "plan_auto.json"
+    assert main(["plan", str(clips), "--music", str(song), "--target", "3", "-o", str(automatic), "--no-color"]) == 0
+    assert json.loads(automatic.read_text(encoding="utf-8"))["style"]["count"] == 2
+    # ...unless the user opts out.
+    opt_out = tmp_path / "plan_plain.json"
+    assert main(["plan", str(clips), "--music", str(song), "--target", "3", "-o", str(opt_out), "--no-style", "--no-color"]) == 0
+    assert json.loads(opt_out.read_text(encoding="utf-8"))["style"] is None

@@ -15,6 +15,7 @@ editable; caption styling stays the user's choice (E4).
 from __future__ import annotations
 
 import copy
+import hashlib
 import itertools
 import json
 import math
@@ -35,7 +36,10 @@ from .scan import discover_clips, write_json
 
 STYLE_VERSION = 1
 LIBRARY_VERSION = 1
-DEFAULT_LIBRARY_PATH = Path("studio_data") / "style" / "profile.json"
+# Inside the project (not a machine-local cache) so the learned style travels
+# with the repository to another computer or to the server.
+DEFAULT_LIBRARY_PATH = Path("style") / "profile.json"
+DEFAULT_INBOX_PATH = Path("media") / "model"
 SCENE_THRESHOLD = 0.30
 SAMPLE_FPS = 6
 SAMPLE_WIDTH = 64
@@ -61,6 +65,15 @@ def _median(values: list[float], default: float | None = None) -> float | None:
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def fingerprint_file(path: str | Path) -> str:
+    """Short content hash: the same video re-added (even renamed) is not relearned."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()[:16]
 
 
 def _size_for_aspect(aspect: str) -> tuple[int, int]:
@@ -336,9 +349,17 @@ def analyze_reel(path: str | Path, *, with_beats: bool = True) -> dict[str, Any]
 
 def analyze_reels(folder: str | Path, *, with_beats: bool = True) -> dict[str, Any]:
     """Measure every Reel in a folder and merge them into one style profile."""
-    files = discover_clips(folder)
-    profiles = [analyze_reel(path, with_beats=with_beats) for path in files]
-    return merge_profiles(profiles)
+    return merge_profiles([analyze_reference(path, with_beats=with_beats) for path in discover_clips(folder)])
+
+
+def analyze_reference(path: str | Path, *, with_beats: bool = True) -> dict[str, Any]:
+    """One measured reference, tagged with a content fingerprint for de-duplication."""
+    profile = analyze_reel(path, with_beats=with_beats)
+    fingerprint = fingerprint_file(path)
+    reference = merge_profiles([profile])["references"][0]
+    reference.update({"fingerprint": fingerprint, "learned_at": _now_iso()})
+    profile["references"] = [reference]
+    return profile
 
 
 # --------------------------------------------------------------------------- merging
@@ -409,6 +430,21 @@ def merge_profiles(profiles: list[dict[str, Any]]) -> dict[str, Any]:
                 "aspect": p.get("aspect"),
                 "bpm": p.get("bpm"),
                 "shots": (p.get("shots") or {}).get("count"),
+                "learned_at": _now_iso(),
+                **(
+                    {"fingerprint": fingerprint}
+                    if (
+                        fingerprint := next(
+                            (
+                                ref.get("fingerprint")
+                                for ref in (p.get("references") or [])
+                                if ref.get("fingerprint")
+                            ),
+                            None,
+                        )
+                    )
+                    else {}
+                ),
             }
             for p in profiles
         ],
@@ -451,11 +487,15 @@ def apply_style_to_config(cfg: dict[str, Any], profile: dict[str, Any]) -> dict[
     timeline = result.setdefault("timeline", {})
     shots = profile.get("shots") or {}
     median = shots.get("median")
-    if median is not None:
+    if median is not None and 0.2 <= float(median) <= 10.0:
+        # A talking-head reference with no cuts has a median equal to the whole
+        # video; that must not turn into 30-second segments.
         shot = float(median)
         timeline["cut_mode"] = "music"
-        timeline["min_clip_seconds"] = round(max(0.3, shot * 0.6), 2)
-        timeline["max_clip_seconds"] = round(max(float(timeline["min_clip_seconds"]) + 0.2, shot * 1.8), 2)
+        timeline["min_clip_seconds"] = round(min(3.0, max(0.3, shot * 0.6)), 2)
+        timeline["max_clip_seconds"] = round(
+            min(8.0, max(float(timeline["min_clip_seconds"]) + 0.2, shot * 1.8)), 2
+        )
     bpm = profile.get("bpm")
     beat_seconds = (60.0 / float(bpm)) if bpm else None
     if beat_seconds and median is not None:
@@ -479,8 +519,8 @@ def apply_style_to_config(cfg: dict[str, Any], profile: dict[str, Any]) -> dict[
         }
     )
     title = effects.setdefault("title", {})
-    if median is not None:
-        title["duration"] = round(min(4.0, max(1.2, float(median) * 2.0)), 2)
+    if median is not None and float(median) <= 10.0:
+        title["duration"] = round(min(3.5, max(1.2, float(median) * 2.0)), 2)
 
     result["style_profile"] = profile
     return result
@@ -679,6 +719,11 @@ def merge_learned(
     if not library or int(library.get("count") or 0) <= 0:
         fresh["count"] = int(fresh.get("count") or 1)
         fresh["learned_at"] = [_now_iso()]
+        fresh["seen"] = [
+            ref["fingerprint"]
+            for ref in fresh.get("references") or []
+            if ref.get("fingerprint")
+        ]
         return fresh
 
     old_count = max(1, int(library.get("count") or 1))
@@ -728,11 +773,76 @@ def merge_learned(
         merged["subtitle"] = subtitle
     references = list(library.get("references") or []) + list(fresh.get("references") or [])
     merged["references"] = references[-20:]
+    # Fingerprints outlive the reference list so a re-added video is never
+    # relearned (or double weighted), even after dozens of other videos.
+    seen = list(library.get("seen") or [])
+    for reference in fresh.get("references") or []:
+        fingerprint = reference.get("fingerprint")
+        if fingerprint and fingerprint not in seen:
+            seen.append(fingerprint)
+    merged["seen"] = seen[-1000:]
     learned_at = list(library.get("learned_at") or []) + [_now_iso()]
     merged["learned_at"] = learned_at[-20:]
     merged["count"] = total
     merged["notes"] = fresh.get("notes") or library.get("notes") or []
     return merged
+
+
+def default_inbox_path() -> Path:
+    """Folder watched for new model videos (drop a video in and it is learned)."""
+    return Path(os.environ.get("FRAMAFLUX_STYLE_INBOX") or DEFAULT_INBOX_PATH)
+
+
+def auto_learn(
+    inbox: str | Path | None = None,
+    library_path: str | Path | None = None,
+    *,
+    with_beats: bool = True,
+    progress: Any = None,
+) -> dict[str, Any]:
+    """Learn every *new* video in the inbox folder, keeping everything learned before.
+
+    Runs before planning (CLI and Studio), so dropping a model video in the
+    folder is enough: it is measured once, merged into the library, and can be
+    deleted afterwards. Already-learned videos are recognized by content
+    fingerprint and skipped.
+    """
+    folder = Path(inbox) if inbox else default_inbox_path()
+    library = load_library(library_path)
+    result: dict[str, Any] = {
+        "inbox": str(folder),
+        "path": str(Path(library_path) if library_path else default_library_path()),
+        "learned": 0,
+        "skipped": 0,
+        "files": [],
+        "library": library,
+    }
+    if not folder.is_dir():
+        return result
+    try:
+        files = discover_clips(folder)
+    except FramaFluxError:
+        return result
+    known = set((library or {}).get("seen") or [])
+    for reference in (library or {}).get("references") or []:
+        if reference.get("fingerprint"):
+            known.add(reference["fingerprint"])
+    for path in files:
+        fingerprint = fingerprint_file(path)
+        if fingerprint in known:
+            result["skipped"] += 1
+            continue
+        if progress is not None:
+            progress(path.name)
+        profile = analyze_reference(path, with_beats=with_beats)
+        library = merge_learned(library, profile)
+        known.add(fingerprint)
+        result["files"].append(path.name)
+    result["learned"] = len(result["files"])
+    result["library"] = library
+    if result["learned"]:
+        save_library(library, library_path)
+    return result
 
 
 # --------------------------------------------------------------------------- files and text

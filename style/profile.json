@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "created_at": "2026-12-22T12:27:59+00:00",
+  "count": 1,
+  "references": [
+    {
+      "file": "20261210_111544.mp4",
+      "duration": 44.479,
+      "aspect": "9:16",
+      "bpm": 99.38,
+      "shots": 1
+    }
+  ],
+  "duration_seconds": 44.479,
+  "aspect": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30.013,
+  "bpm": 99.38,
+  "beat_seconds": 0.6037,
+  "shots": {
+    "median": 44.4793,
+    "cuts_per_second": 0.0,
+    "fast_ratio": 0.0
+  },
+  "motion": 0.0112,
+  "brightness": 0.4095,
+  "flash_rate": 0.0,
+  "palette": [
+    "#303030",
+    "#505050"
+  ],
+  "subtitle": {
+    "source": "20261210_111544 final_subtitrari.ass",
+    "kind": "ass",
+    "style": {
+      "source": "20261210_111544 final_subtitrari.ass",
+      "kind": "ass",
+      "font": "Georgia",
+      "font_size": 62.0,
+      "font_size_ratio": 0.0161,
+      "play_res_y": 3840,
+      "color": "#FFFFFF",
+      "highlight": "#FFD24A",
+      "outline_color": "#000000",
+      "outline": 4.0,
+      "shadow": 2.0,
+      "bold": true,
+      "italic": false,
+      "position": "bottom",
+      "margin_v": 90,
+      "highlight_mode": "jump",
+      "uppercase": false,
+      "note": "Culori ASS: Primary = cuvântul rostit, Secondary = baza (karaoke)."
+    },
+    "note": null
+  },
+  "notes": [
+    "Stilul subtitrării vine din fișierul ASS/SRT de lângă referință, nu din imagine.",
+    "Mișcare: mișcarea este media diferenței dintre cadrele eșantionate la 6 fps."
+  ],
+  "learned_at": [
+    "2026-12-22T12:27:59+00:00"
+  ]
+}

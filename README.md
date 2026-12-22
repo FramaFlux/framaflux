@@ -49,13 +49,16 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   ca înainte).
 - **Ordine cronologică** — clipurile sunt așezate după ora filmării din
   metadate (fallback: ordinea din folder), ca să reflecte povestea reală.
-- **Stil din Reels, învățat** — dai 2–3 Reels care îți plac (`framaflux style <folder>`)
-  și FramaFlux măsoară ritmul tăieturilor, lungimea cadrelor, mișcarea, flash-urile,
-  paleta, tempo-ul și formatul; cu `--learn` profilul se acumulează în biblioteca
-  locală de stil (`studio_data/style/profile.json`), iar `framaflux plan ... --style auto`
-  aplică din start stilul tău învățat. Dacă lângă video-ul model există un `.ass`,
+- **Stil din video-uri model, învățat permanent** — pui un video nou în
+  `media/model/` (sau dai folderul cu `framaflux style <folder>`) și FramaFlux
+  măsoară ritmul tăieturilor, lungimea cadrelor, mișcarea, flash-urile, paleta,
+  tempo-ul și formatul. Aprenderea se face automat la următorul plan și se
+  acumulează în **`style/profile.json` din proiect**: nu se rescrie, nu se uită,
+  iar video-ul model poate fi șters după aceea. Stilul învățat se aplică automat
+  la plan (oprește cu `--no-style`). Dacă lângă video-ul model există un `.ass`,
   se învață și stilul subtitrării (font, mărime, culori, poziție, mod karaoke).
-  Măsurabil și editabil, nu o cutie neagră.
+  Pentru că biblioteca stă în proiect, același stil te așteaptă și pe alt
+  calculator sau pe server. Măsurabil și editabil, nu o cutie neagră.
 - **Vertical implicit** — randarea implicită este 9:16 (1080×1920), pentru
   Reels/TikTok/Shorts; `--width 1920 --height 1080` revine la orizontal.
 - **Subtitrări karaoke** — Whisper transcrie local vorbirea, cu timp pe fiecare
@@ -97,7 +100,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 150 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 151 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -303,12 +306,14 @@ framaflux doctor
 framaflux scan "C:\cale\catre\clipuri" -o output/scan.json
 framaflux beats "C:\cale\catre\piesa.mp3" -o output/beats.json
 
-# 2a. Stil din 2–3 Reels de referință (ritm, cadre, mișcare, culori, tempo)
+# 2a. Stil din video-uri model (ritm, cadre, mișcare, culori, tempo)
+#     pune video-urile în media/model/ și planul le învață singur la rulare;
+#     sau învață-le explicit:
 framaflux style "C:\cale\catre\reels" -o output\stil.json
-#    învață stilul pentru totdeauna (bibliotecă locală) și folosește-l automat:
-framaflux style "C:\cale\catre\reels" --learn
-framaflux style --show
-framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3" --style auto
+framaflux style "C:\cale\catre\reels" --learn   # acumulează în style/profile.json
+framaflux style --show                          # ce s-a învățat până acum
+framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3"
+#    stilul învățat se aplică automat; --no-style îl oprește, --style auto îl cere explicit
 #    sau aplică un singur profil extras:
 framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3" --style output\stil.json
 
@@ -468,6 +473,7 @@ framaflux/
 ├─ .opencode/commands/     # comenzile din chat (/montaj, /planifica, /randeaza, /subtitrari, /efecte, /premiere, /verifica)
 ├─ assets/                 # banner și identitate vizuală
 ├─ docs/                   # prezentare, brand, decizii, backlog, landing page
+├─ style/                  # stilul învățat din video-urile model (profile.json)
 ├─ tests/                  # teste unitare, integrare pipeline + Studio API
 ├─ config.example.json     # default-uri editabile
 └─ pyproject.toml

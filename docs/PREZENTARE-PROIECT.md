@@ -337,6 +337,7 @@ framaflux/
 ├─ .opencode/commands/   # montaj.md, planifica.md, randeaza.md, subtitrari.md, efecte.md, premiere.md, verifica.md
 ├─ assets/
 │  └─ banner.svg
+├─ style/                # stilul învățat din video-urile model (profile.json)
 ├─ docs/
 │  ├─ PREZENTARE-PROIECT.md
 │  ├─ BRAND.md
@@ -403,6 +404,8 @@ framaflux/
 15. ~~Stil din Reels + vertical implicit: `style.py` (tăieturi detectate cu FFmpeg, cadre eșantionate, mișcare, flash, paletă, tempo, format), `framaflux style <folder>`, `framaflux plan --style`, format implicit 9:16 1080×1920, 7 teste noi.~~ ✅ Profil măsurabil din 2–3 Reels aplicat planului; randare verticală reală 1080×1920 verificată 9/9.
 
 16. ~~Biblioteca de stil învățat: `framaflux style ... --learn` acumulează profilurile în `studio_data/style/profile.json`, `style --show` le arată, `plan --style auto` le aplică din start; stilul subtitrării se învață din fișierul ASS de lângă video-ul model (font, mărime, culori, poziție, mod karaoke); tempo-ul se citește și din MP4 (audio decodat întâi cu FFmpeg), 5 teste noi.~~ ✅ Proiectul are acum o memorie locală de stil, îmbunătățită cu fiecare video model.
+
+17. ~~Stilul în proiect, învățat automat: `style/profile.json` (versionat, călătorește cu proiectul pe alt calculator/server), învățare automată a video-urilor noi din `media/model` la fiecare plan (amprentă de conținut, fără dubluri), aplicare automată a stilului învățat (`--no-style` oprește), teste de memorie după ștergerea video-urilor.~~ ✅ „Totul în proiect": pe un calculator nou dai doar calea către video-uri, iar stilul învățat e deja acolo.
 
 ---
 

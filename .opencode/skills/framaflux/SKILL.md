@@ -131,11 +131,19 @@ Style from reference Reels (`framaflux style`, then `plan --style`):
   win because the style is applied before them.
 - Plans store the applied profile under `plan["style"]` for reproducibility.
 - **Learned library** (`--learn`, `--show`, `plan --style auto`): the profile is
-  merged into `studio_data/style/profile.json` (or `--library` /
+  merged into `style/profile.json` **inside the project** (or `--library` /
   `FRAMAFLUX_STYLE_LIBRARY`), weighted by how many references each side saw, so
   every new model video improves the style instead of replacing it. The newest
-  readable subtitle style wins. Never commit a personal library; it is local
-  memory under `studio_data/` (gitignored).
+  readable subtitle style wins. Because it lives in the project, the style
+  travels to another computer or the server with the repo; it holds
+  measurements only (no media), so committing it is safe and intended.
+- **Automatic learning**: before every `plan` (CLI and Studio), FramaFlux scans
+  the inbox (`media/model` by default, `FRAMAFLUX_STYLE_INBOX` to change it),
+  learns each *new* video once (content fingerprint, so renames and re-adds are
+  skipped), merges it into the library and then applies the learned style
+  automatically (`--no-style` opts out, an explicit `--style` wins). Already
+  learned videos can be deleted: the measurements stay. Hashing the inbox on
+  each plan is cheap; only new videos are analyzed.
 - **Subtitle style from the model**: if an `.ass`/`.ssa` sits next to a
   reference video (same stem or stem prefix), FramaFlux reads font, size,
   colours, outline, position, margin, karaoke mode and uppercase from it;

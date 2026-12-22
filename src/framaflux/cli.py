@@ -53,6 +53,7 @@ from .scan import print_scan, scan_folder, write_json
 from .style import (
     analyze_reels,
     apply_style_to_config,
+    auto_learn,
     describe_style,
     load_library,
     load_style,
@@ -277,7 +278,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
     p_plan.add_argument(
         "--style",
-        help="Profilul de stil JSON extras din Reels (`framaflux style`), aplicat planului.",
+        help=(
+            "Profilul de stil JSON extras din Reels (`framaflux style`) sau `auto` "
+            "pentru stilul învățat, aplicat planului."
+        ),
+    )
+    p_plan.add_argument(
+        "--no-style",
+        action="store_true",
+        help="Nu aplica automat stilul învățat din bibliotecă.",
     )
 
     p_style = _sub(
@@ -302,7 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Adaugă profilul în biblioteca de stil învățat "
-            "(implicit studio_data/style/profile.json), peste ce știe deja."
+            "(implicit style/profile.json, în proiect), peste ce știe deja."
         ),
     )
     p_style.add_argument(
@@ -312,7 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_style.add_argument(
         "--library",
-        help="Calea bibliotecii de stil (implicit studio_data/style/profile.json).",
+        help="Calea bibliotecii de stil (implicit style/profile.json, în proiect).",
     )
 
     p_render = _sub(commands, "render", "Randează un plan JSON în MP4 (FFmpeg).")
@@ -794,6 +803,22 @@ def _cmd_beats(args: argparse.Namespace) -> int:
 def _cmd_plan(args: argparse.Namespace) -> int:
     brand.emit(brand.banner())
     cfg = load_config(args.config)
+    # Drop a model video in the inbox and it is learned here, before planning.
+    learned = auto_learn(
+        progress=lambda name: brand.emit(
+            "  " + brand.muted("› Învăț din video-ul model ") + brand.cream(name) + brand.muted(" ...")
+        )
+    )
+    if learned.get("learned"):
+        brand.emit(
+            "  "
+            + brand.gold("✓")
+            + " "
+            + brand.cream(
+                f"{learned['learned']} video-uri model noi învățate din {learned['inbox']}"
+            )
+            + brand.muted(" · stilul se păstrează")
+        )
     style_profile: dict[str, Any] | None = None
     if getattr(args, "style", None):
         raw_style = str(args.style).strip()
@@ -813,6 +838,18 @@ def _cmd_plan(args: argparse.Namespace) -> int:
             "  "
             + brand.muted(f"› Stil aplicat ({style_label}): ")
             + brand.cream(describe_style(style_profile))
+        )
+    elif not getattr(args, "no_style", False) and isinstance(learned.get("library"), dict):
+        style_profile = learned["library"]
+        cfg = apply_style_to_config(cfg, style_profile)
+        brand.emit(
+            "  "
+            + brand.muted(
+                f"› Stil învățat aplicat automat "
+                f"({int(style_profile.get('count') or 0)} referințe): "
+            )
+            + brand.cream(describe_style(style_profile))
+            + brand.muted(" · oprește cu --no-style")
         )
     if args.target is not None:
         cfg["timeline"]["target_duration"] = args.target
