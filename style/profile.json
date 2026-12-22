@@ -57,7 +57,7 @@
       "outline": 4.0,
       "shadow": 2.0,
       "position": "middle",
-      "position_y": null,
+      "position_y": 0.76,
       "margin_v": 90,
       "max_chars": 40,
       "max_words": 6,
@@ -67,7 +67,7 @@
       "lead_in": 0.08,
       "hold": 0.35
     },
-    "learned_at": "2026-12-22T16:04:46+00:00"
+    "learned_at": "2026-12-22T16:43:04+00:00"
   },
   "notes": [
     "Stilul subtitrării vine din fișierul ASS/SRT de lângă referință, nu din imagine.",

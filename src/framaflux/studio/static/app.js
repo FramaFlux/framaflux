@@ -1821,19 +1821,21 @@
     $("#finalCueAdd").disabled = cues.length >= 200;
   };
 
+  // undefined and null mean the same ("not set"): normalize them, otherwise a
+  // stored style with position_y=null would never match the untouched form.
   const styleSignature = (style) =>
     JSON.stringify({
-      font: style?.font,
-      font_size: style?.font_size,
-      color: style?.color,
-      highlight: style?.highlight,
-      position: style?.position,
-      position_y: style?.position_y,
-      highlight_mode: style?.highlight_mode,
-      uppercase: style?.uppercase,
-      max_words: style?.max_words,
-      outline: style?.outline,
-      shadow: style?.shadow,
+      font: style?.font ?? null,
+      font_size: style?.font_size ?? null,
+      color: style?.color ?? null,
+      highlight: style?.highlight ?? null,
+      position: style?.position ?? null,
+      position_y: style?.position_y ?? null,
+      highlight_mode: style?.highlight_mode ?? null,
+      uppercase: Boolean(style?.uppercase),
+      max_words: style?.max_words ?? null,
+      outline: style?.outline ?? null,
+      shadow: style?.shadow ?? null,
     });
 
   const renderFinalFramePreview = (sub) => {
