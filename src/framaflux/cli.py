@@ -54,8 +54,11 @@ from .style import (
     analyze_reels,
     apply_style_to_config,
     describe_style,
+    load_library,
     load_style,
+    merge_learned,
     print_style,
+    save_library,
     save_style,
 )
 from .subtitles import DEFAULT_STYLE, build_subtitles, describe_subtitles
@@ -282,7 +285,9 @@ def build_parser() -> argparse.ArgumentParser:
         "style",
         "Extrage un profil de stil din 2–3 Reels de referință (ritm, cadre, mișcare, culori).",
     )
-    p_style.add_argument("folder", help="Folderul cu Reels (MP4) de referință.")
+    p_style.add_argument(
+        "folder", nargs="?", help="Folderul cu Reels (MP4) de referință."
+    )
     p_style.add_argument(
         "-o",
         "--out",
@@ -291,6 +296,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_style.add_argument("--json", action="store_true", help="Afișează profilul JSON brut.")
     p_style.add_argument(
         "--no-beats", action="store_true", help="Nu analiza tempo-ul audio (mai rapid)."
+    )
+    p_style.add_argument(
+        "--learn",
+        action="store_true",
+        help=(
+            "Adaugă profilul în biblioteca de stil învățat "
+            "(implicit studio_data/style/profile.json), peste ce știe deja."
+        ),
+    )
+    p_style.add_argument(
+        "--show",
+        action="store_true",
+        help="Afișează stilul învățat până acum din bibliotecă.",
+    )
+    p_style.add_argument(
+        "--library",
+        help="Calea bibliotecii de stil (implicit studio_data/style/profile.json).",
     )
 
     p_render = _sub(commands, "render", "Randează un plan JSON în MP4 (FFmpeg).")
@@ -774,10 +796,23 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     style_profile: dict[str, Any] | None = None
     if getattr(args, "style", None):
-        style_profile = load_style(args.style)
+        raw_style = str(args.style).strip()
+        if raw_style.casefold() in {"auto", "learned", "invatat", "învățat"}:
+            style_profile = load_library()
+            if style_profile is None:
+                raise FramaFluxError(
+                    "Nu există încă un stil învățat. Rulează "
+                    '`framaflux style "<folder cu video model>" --learn`.'
+                )
+            style_label = "biblioteca învățată"
+        else:
+            style_profile = load_style(raw_style)
+            style_label = Path(raw_style).name
         cfg = apply_style_to_config(cfg, style_profile)
         brand.emit(
-            "  " + brand.muted("› Stil aplicat din Reels: ") + brand.cream(describe_style(style_profile))
+            "  "
+            + brand.muted(f"› Stil aplicat ({style_label}): ")
+            + brand.cream(describe_style(style_profile))
         )
     if args.target is not None:
         cfg["timeline"]["target_duration"] = args.target
@@ -839,14 +874,67 @@ def _cmd_plan(args: argparse.Namespace) -> int:
 
 
 def _cmd_style(args: argparse.Namespace) -> int:
-    brand.emit(brand.banner())
+    # Keep --json machine-readable: no banner mixed into stdout.
+    if not args.json:
+        brand.emit(brand.banner())
+    if args.show:
+        library = load_library(args.library)
+        if library is None:
+            raise FramaFluxError(
+                "Nu am încă un stil învățat. Rulează întâi "
+                '`framaflux style "<folder cu video model>" --learn`.'
+            )
+        if args.json:
+            print(json.dumps(library, ensure_ascii=False, indent=2))
+        else:
+            print_style(library)
+            brand.emit(
+                "  "
+                + brand.gold("✓")
+                + " "
+                + brand.cream(
+                    f"Stil învățat din {int(library.get('count') or 0)} referințe"
+                )
+                + brand.muted(" · se aplică cu ")
+                + brand.gold("framaflux plan ... --style auto")
+            )
+            brand.emit()
+        return 0
+    if not args.folder:
+        raise FramaFluxError(
+            'Dă folderul cu video-urile model: `framaflux style "<folder>"` '
+            "(sau `--show` pentru stilul învățat)."
+        )
     brand.emit(
         "  "
-        + brand.muted("› Măsor Reels-urile de referință din ")
+        + brand.muted("› Măsor video-urile de referință din ")
         + brand.cream(str(args.folder))
         + brand.muted(" · tăieturi, cadre, mișcare, culori" + ("" if args.no_beats else ", tempo") + " ...")
     )
     profile = analyze_reels(args.folder, with_beats=not args.no_beats)
+
+    if args.learn:
+        library = merge_learned(load_library(args.library), profile)
+        saved = save_library(library, args.library)
+        if args.json:
+            print(json.dumps(library, ensure_ascii=False, indent=2))
+        else:
+            print_style(library)
+            brand.emit(
+                "  "
+                + brand.gold("✓")
+                + " "
+                + brand.cream(f"Stil învățat și salvat: {saved}")
+                + brand.muted(f" · {int(library.get('count') or 0)} referințe în total")
+            )
+            brand.emit(
+                "  "
+                + brand.muted("Următorul pas: ")
+                + brand.gold('framaflux plan "<folder clipuri>" --music "<piesa>" --style auto')
+            )
+            brand.emit()
+        return 0
+
     out_path = (
         Path(args.out)
         if args.out
@@ -862,6 +950,8 @@ def _cmd_style(args: argparse.Namespace) -> int:
         "  "
         + brand.muted("Următorul pas: ")
         + brand.gold(f'framaflux plan "<folder clipuri>" --music "<piesa>" --style "{saved}"')
+        + brand.muted(" · sau învață-l pentru totdeauna: ")
+        + brand.gold(f'framaflux style "{args.folder}" --learn')
     )
     brand.emit()
     return 0

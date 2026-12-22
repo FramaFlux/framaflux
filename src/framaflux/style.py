@@ -18,10 +18,12 @@ import copy
 import itertools
 import json
 import math
+import os
 import re
 import shutil
 import statistics
 import subprocess
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,8 @@ from .plan import aspect_label
 from .scan import discover_clips, write_json
 
 STYLE_VERSION = 1
+LIBRARY_VERSION = 1
+DEFAULT_LIBRARY_PATH = Path("studio_data") / "style" / "profile.json"
 SCENE_THRESHOLD = 0.30
 SAMPLE_FPS = 6
 SAMPLE_WIDTH = 64
@@ -53,6 +57,21 @@ def _tool(name: str) -> str:
 def _median(values: list[float], default: float | None = None) -> float | None:
     clean = [float(v) for v in values if v is not None and math.isfinite(float(v))]
     return round(statistics.median(clean), 4) if clean else default
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _size_for_aspect(aspect: str) -> tuple[int, int]:
+    return {
+        "9:16": (1080, 1920),
+        "16:9": (1920, 1080),
+        "1:1": (1080, 1080),
+        "4:5": (1080, 1350),
+        "4:3": (1440, 1080),
+        "3:4": (1080, 1440),
+    }.get(aspect, (1080, 1920))
 
 
 # --------------------------------------------------------------------------- FFmpeg measurements
@@ -97,6 +116,38 @@ def detect_scene_cuts(path: str | Path, threshold: float = SCENE_THRESHOLD) -> l
         for match in re.findall(r"pts_time:\s*([0-9]+(?:\.[0-9]+)?)", proc.stderr or "")
     }
     return sorted(t for t in times if t > 0.02)
+
+
+def _extract_audio(video: Path, target: Path, timeout: float = 300.0) -> Path | None:
+    """Decode a video's audio to mono WAV (librosa reads audio files, not MP4)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(video),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "22050",
+        str(target),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+        return None
+    return target
 
 
 def sample_frames(
@@ -253,12 +304,18 @@ def analyze_reel(path: str | Path, *, with_beats: bool = True) -> dict[str, Any]
 
     bpm: float | None = None
     if with_beats and info.get("has_audio"):
+        workdir = Path(tempfile.mkdtemp(prefix="framaflux-style-"))
         try:
             from .beats import analyze_beats
 
-            bpm = round(float(analyze_beats(video)["bpm"]), 3)
+            # librosa cannot read MP4 audio directly: decode it with FFmpeg first.
+            extracted = _extract_audio(video, workdir / "audio.wav")
+            if extracted is not None:
+                bpm = round(float(analyze_beats(extracted)["bpm"]), 3)
         except Exception:  # noqa: BLE001 - tempo is a best-effort extra, never fatal
             bpm = None
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
 
     return {
         "file": video.name,
@@ -273,6 +330,7 @@ def analyze_reel(path: str | Path, *, with_beats: bool = True) -> dict[str, Any]
         "brightness": round(sum(brightness) / len(brightness), 4) if brightness else 0.0,
         "flash_rate": flash_rate(brightness),
         "palette": palette_from_frames(frames),
+        "subtitle": subtitle_from_sidecar(video),
     }
 
 
@@ -301,14 +359,7 @@ def merge_profiles(profiles: list[dict[str, Any]]) -> dict[str, Any]:
         raise FramaFluxError("Nu am primit niciun Reel de analizat.")
     aspects = [str(p.get("aspect") or "") for p in profiles if p.get("aspect")]
     aspect = _majority(aspects) or "9:16"
-    if aspect == "9:16":
-        width, height = 1080, 1920
-    elif aspect == "16:9":
-        width, height = 1920, 1080
-    elif aspect == "1:1":
-        width, height = 1080, 1080
-    else:
-        width, height = 1080, 1920
+    width, height = _size_for_aspect(aspect)
     shots = [p.get("shots") or {} for p in profiles]
     medians = [float(s["median"]) for s in shots if s.get("median") is not None]
     totals = [float(p.get("duration") or 0.0) for p in profiles]
@@ -326,10 +377,26 @@ def merge_profiles(profiles: list[dict[str, Any]]) -> dict[str, Any]:
         color
         for color, _ in sorted(palette_counts.items(), key=lambda item: (-item[1], item[0]))[:6]
     ]
+    subtitle = next(
+        (
+            profile["subtitle"]
+            for profile in reversed(profiles)
+            if isinstance(profile.get("subtitle"), dict) and profile["subtitle"].get("style")
+        ),
+        None,
+    )
     notes: list[str] = []
     if bpm is None:
         notes.append("Fără BPM (audio lipsă sau librosa indisponibil); ritmul se deduce din lungimea cadrelor.")
-    notes.append("Captions: fără OCR pe referințe, deci stilul textului rămâne ales manual în FramaFlux.")
+    if subtitle:
+        notes.append(
+            "Stilul subtitrării vine din fișierul ASS/SRT de lângă referință, nu din imagine."
+        )
+    else:
+        notes.append(
+            "Captions: fără OCR pe referințe; pune un fișier .ass lângă video ca să învăț stilul textului, "
+            "altfel rămâne ales manual în FramaFlux."
+        )
     notes.append(f"Mișcare: {MOTION_FPS_NOTE}.")
     return {
         "version": STYLE_VERSION,
@@ -365,6 +432,7 @@ def merge_profiles(profiles: list[dict[str, Any]]) -> dict[str, Any]:
         "brightness": _median([float(p.get("brightness") or 0.0) for p in profiles], 0.0),
         "flash_rate": _median([float(p.get("flash_rate") or 0.0) for p in profiles], 0.0),
         "palette": palette,
+        "subtitle": subtitle,
         "notes": notes,
     }
 
@@ -416,6 +484,255 @@ def apply_style_to_config(cfg: dict[str, Any], profile: dict[str, Any]) -> dict[
 
     result["style_profile"] = profile
     return result
+
+
+# --------------------------------------------------------------------------- subtitle style
+
+
+def _ass_color(value: str) -> str | None:
+    """&HAABBGGRR / &HBBGGRR& -> #RRGGBB."""
+    text = str(value or "").strip()
+    if text.upper().startswith("&H"):
+        text = text[2:]
+    text = text.rstrip("&")
+    if not re.fullmatch(r"[0-9a-fA-F]{6,8}", text):
+        return None
+    if len(text) == 8:
+        text = text[2:]  # drop alpha
+    return "#" + text[4:6] + text[2:4] + text[0:2]
+
+
+def _ass_float(value: str, default: float = 0.0) -> float:
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def subtitle_style_from_ass(path: str | Path) -> dict[str, Any] | None:
+    """Read font, size, colours, position and karaoke mode from an ASS/SSA file."""
+    source = Path(path)
+    try:
+        text = source.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    play_res = re.search(r"PlayResY:\s*(\d+)", text)
+    play_res_y = int(play_res.group(1)) if play_res else None
+    style_fields: list[str] | None = None
+    in_styles = False
+    dialogues: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_styles = stripped.lower().startswith("[v4")
+            continue
+        if in_styles and stripped.startswith("Style:") and style_fields is None:
+            style_fields = [part.strip() for part in stripped[len("Style:"):].split(",")]
+        elif stripped.startswith("Dialogue:"):
+            # Only the text field (after 9 comma-separated fields) matters.
+            parts = stripped[len("Dialogue:"):].split(",", 9)
+            dialogues.append(parts[9] if len(parts) > 9 else "")
+    if not style_fields or len(style_fields) < 22:
+        return None
+
+    def field(index: int) -> str:
+        return style_fields[index] if index < len(style_fields) else ""
+
+    font = field(1) or "Arial"
+    size = _ass_float(field(2), 0.0)
+    primary = _ass_color(field(3)) or "#FFFFFF"
+    secondary = _ass_color(field(4)) or "#FFFFFF"
+    outline_color = _ass_color(field(5)) or "#000000"
+    bold = field(7) not in ("", "0")
+    italic = field(8) not in ("", "0")
+    outline = _ass_float(field(16), 0.0)
+    shadow = _ass_float(field(17), 0.0)
+    alignment = int(_ass_float(field(18), 2))
+    margin_v = int(_ass_float(field(21), 0))
+    position = "bottom" if alignment <= 3 else "middle" if alignment <= 6 else "top"
+
+    joined = "\n".join(dialogues)
+    if "\\kf" in joined:
+        mode = "sweep"
+    elif re.search(r"\\t\([^)]*\\1?c", joined):
+        mode = "active"
+    elif re.search(r"\\k\d", joined):
+        mode = "jump"
+    else:
+        mode = "jump"
+    karaoke = bool(re.search(r"\\k[fo]?\d", joined))
+
+    visible = re.sub(r"\{[^}]*\}", "", joined)
+    letters = [ch for ch in visible if ch.isalpha()]
+    uppercase = bool(letters) and sum(1 for ch in letters if ch.isupper()) / len(letters) > 0.7
+
+    if karaoke:
+        base, highlight = secondary, primary
+    else:
+        base, highlight = primary, secondary
+    return {
+        "source": source.name,
+        "kind": "ass",
+        "font": font,
+        "font_size": round(size, 2),
+        "font_size_ratio": round(size / play_res_y, 4) if play_res_y and size else None,
+        "play_res_y": play_res_y,
+        "color": base,
+        "highlight": highlight,
+        "outline_color": outline_color,
+        "outline": round(outline, 2),
+        "shadow": round(shadow, 2),
+        "bold": bold,
+        "italic": italic,
+        "position": position,
+        "margin_v": margin_v,
+        "highlight_mode": mode,
+        "uppercase": uppercase,
+        "note": (
+            "Culori ASS: Primary = cuvântul rostit, Secondary = baza "
+            + ("(karaoke)." if karaoke else "(fără karaoke, Primary e textul).")
+        ),
+    }
+
+
+def subtitle_from_sidecar(video: str | Path) -> dict[str, Any] | None:
+    """Find an .ass/.srt next to a reference video and read its subtitle style."""
+    path = Path(video)
+    candidates: list[Path] = []
+    for suffix in (".ass", ".ssa", ".srt", ".vtt"):
+        exact = path.with_suffix(suffix)
+        if exact.is_file():
+            candidates.append(exact)
+    if not candidates:
+        try:
+            siblings = sorted(
+                p
+                for p in path.parent.iterdir()
+                if p.is_file()
+                and p.stem.casefold().startswith(path.stem.casefold())
+                and p.suffix.casefold() in {".ass", ".ssa", ".srt", ".vtt"}
+            )
+        except OSError:
+            siblings = []
+        candidates = siblings[:1]
+    if not candidates:
+        return None
+    sidecar = candidates[0]
+    if sidecar.suffix.casefold() in {".ass", ".ssa"}:
+        style = subtitle_style_from_ass(sidecar)
+        return {
+            "source": sidecar.name,
+            "kind": "ass",
+            "style": style,
+            "note": None if style else "ASS fără linie de stil citibilă.",
+        }
+    return {
+        "source": sidecar.name,
+        "kind": sidecar.suffix.lstrip(".").casefold(),
+        "style": None,
+        "note": "Doar timpi; stilul nu poate fi dedus dintr-un SRT/VTT.",
+    }
+
+
+# --------------------------------------------------------------------------- learned library
+
+
+def default_library_path() -> Path:
+    return Path(os.environ.get("FRAMAFLUX_STYLE_LIBRARY") or DEFAULT_LIBRARY_PATH)
+
+
+def load_library(path: str | Path | None = None) -> dict[str, Any] | None:
+    """Read the learned style library (None until the first ``style --learn``)."""
+    target = Path(path) if path else default_library_path()
+    if not target.is_file():
+        return None
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise FramaFluxError(f"Nu pot citi biblioteca de stil {target}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise FramaFluxError(f"Biblioteca de stil {target} trebuie să fie un obiect JSON.")
+    version = payload.get("version")
+    if version is not None and int(version) != LIBRARY_VERSION:
+        raise FramaFluxError(
+            f"Versiune de bibliotecă nesuportată: {version} (aștept {LIBRARY_VERSION})."
+        )
+    return payload
+
+
+def save_library(profile: dict[str, Any], path: str | Path | None = None) -> Path:
+    target = Path(path) if path else default_library_path()
+    return write_json(target, profile)
+
+
+def merge_learned(
+    library: dict[str, Any] | None, profile: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge a newly measured profile into the learned library.
+
+    Numeric fields blend weighted by how many reference Reels each side saw, so
+    the library keeps improving as more model videos are added instead of
+    forgetting the old ones. The newest readable subtitle style wins.
+    """
+    fresh = copy.deepcopy(profile)
+    fresh["version"] = LIBRARY_VERSION
+    if not library or int(library.get("count") or 0) <= 0:
+        fresh["count"] = int(fresh.get("count") or 1)
+        fresh["learned_at"] = [_now_iso()]
+        return fresh
+
+    old_count = max(1, int(library.get("count") or 1))
+    new_count = max(1, int(fresh.get("count") or 1))
+    total = old_count + new_count
+
+    def blend(old: Any, new: Any) -> Any:
+        if old is None:
+            return new
+        if new is None:
+            return old
+        return round((float(old) * old_count + float(new) * new_count) / total, 4)
+
+    merged = copy.deepcopy(library)
+    merged["version"] = LIBRARY_VERSION
+    for key in ("motion", "brightness", "flash_rate", "fps", "bpm", "duration_seconds"):
+        merged[key] = blend(library.get(key), fresh.get(key))
+    merged["beat_seconds"] = (
+        round(60.0 / float(merged["bpm"]), 4) if merged.get("bpm") else None
+    )
+    merged["shots"] = dict(library.get("shots") or {})
+    for key in ("median", "fast_ratio", "cuts_per_second"):
+        merged["shots"][key] = blend(
+            (library.get("shots") or {}).get(key), (fresh.get("shots") or {}).get(key)
+        )
+
+    palette_counts: dict[str, float] = {}
+    for source, weight in ((library, old_count), (fresh, new_count)):
+        for color in source.get("palette") or []:
+            palette_counts[color] = palette_counts.get(color, 0.0) + weight
+    merged["palette"] = [
+        color
+        for color, _ in sorted(palette_counts.items(), key=lambda item: (-item[1], item[0]))[:6]
+    ]
+
+    votes = dict(library.get("aspect_votes") or {})
+    if not votes and library.get("aspect"):
+        votes[str(library["aspect"])] = old_count
+    aspect = str(fresh.get("aspect") or "9:16")
+    votes[aspect] = votes.get(aspect, 0) + new_count
+    merged["aspect_votes"] = votes
+    merged["aspect"] = max(votes, key=lambda key: votes[key])
+    merged["width"], merged["height"] = _size_for_aspect(merged["aspect"])
+
+    subtitle = fresh.get("subtitle")
+    if isinstance(subtitle, dict) and subtitle.get("style"):
+        merged["subtitle"] = subtitle
+    references = list(library.get("references") or []) + list(fresh.get("references") or [])
+    merged["references"] = references[-20:]
+    learned_at = list(library.get("learned_at") or []) + [_now_iso()]
+    merged["learned_at"] = learned_at[-20:]
+    merged["count"] = total
+    merged["notes"] = fresh.get("notes") or library.get("notes") or []
+    return merged
 
 
 # --------------------------------------------------------------------------- files and text
@@ -499,6 +816,21 @@ def print_style(profile: dict[str, Any]) -> None:
     palette = profile.get("palette") or []
     if palette:
         brand.emit("  " + brand.muted("Paletă: ") + brand.cream(" ".join(palette)))
+    subtitle = profile.get("subtitle") or {}
+    subtitle_style = subtitle.get("style") or {}
+    if subtitle_style:
+        brand.emit(
+            "  "
+            + brand.muted("Subtitrare: ")
+            + brand.cream(
+                f"{subtitle_style.get('font')} {subtitle_style.get('font_size')}px · "
+                f"{subtitle_style.get('color')} → {subtitle_style.get('highlight')} · "
+                f"{subtitle_style.get('highlight_mode')} · {subtitle_style.get('position')}"
+            )
+            + brand.muted(f" (din {subtitle.get('source')})")
+        )
+    elif subtitle.get("note"):
+        brand.emit("  " + brand.warn("! " + str(subtitle["note"])))
     for note in profile.get("notes") or []:
         brand.emit("  " + brand.warn("! " + str(note)))
     brand.emit("  " + brand.deep("-" * 86))

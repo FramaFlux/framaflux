@@ -402,6 +402,8 @@ framaflux/
 
 15. ~~Stil din Reels + vertical implicit: `style.py` (tăieturi detectate cu FFmpeg, cadre eșantionate, mișcare, flash, paletă, tempo, format), `framaflux style <folder>`, `framaflux plan --style`, format implicit 9:16 1080×1920, 7 teste noi.~~ ✅ Profil măsurabil din 2–3 Reels aplicat planului; randare verticală reală 1080×1920 verificată 9/9.
 
+16. ~~Biblioteca de stil învățat: `framaflux style ... --learn` acumulează profilurile în `studio_data/style/profile.json`, `style --show` le arată, `plan --style auto` le aplică din start; stilul subtitrării se învață din fișierul ASS de lângă video-ul model (font, mărime, culori, poziție, mod karaoke); tempo-ul se citește și din MP4 (audio decodat întâi cu FFmpeg), 5 teste noi.~~ ✅ Proiectul are acum o memorie locală de stil, îmbunătățită cu fiecare video model.
+
 ---
 
 ## 16. Glosar

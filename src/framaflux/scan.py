@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -295,9 +297,15 @@ def write_json(path: str | Path, payload: Any) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    temp = target.with_name(target.name + ".tmp")
-    temp.write_text(text, encoding="utf-8")
-    temp.replace(target)
+    # A unique temp name per writer: two threads writing the same document must
+    # not share (and corrupt) one temp file before the atomic replace.
+    temp = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(text, encoding="utf-8")
+        temp.replace(target)
+    finally:
+        if temp.exists():
+            temp.unlink()
     return target
 
 

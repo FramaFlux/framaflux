@@ -39,7 +39,10 @@ framaflux beats "<music file>" -o output/beats.json
 framaflux plan  "<clip folder>" --music "<music>"  # scan + beats + EDL JSON
 framaflux report output/<slug>_plan.json            # Markdown plan report (review before render)
 framaflux style "<reels folder>" -o output/stil.json  # measurable style profile from 2-3 Reels
-framaflux plan  "<clip folder>" --music "<music>" --style output/stil.json  # apply the style
+framaflux style "<reels folder>" --learn          # accumulate it in the learned library
+framaflux style --show                           # print what the project has learned
+framaflux plan  "<clip folder>" --music "<music>" --style auto  # apply the learned style
+framaflux plan  "<clip folder>" --music "<music>" --style output/stil.json  # or one profile
 framaflux fonts [--search X] [--all] [--refresh]    # installed fonts + Romanian diacritics coverage
 framaflux transcribe "<video or audio>"            # local Whisper draft: *_transcriere.txt + .ass/.srt/.json
 framaflux final "<final video>" --text-file text.txt  # align corrected text to speech + burn *_subtitrari.mp4 (source untouched)
@@ -127,6 +130,18 @@ Style from reference Reels (`framaflux style`, then `plan --style`):
   from motion, title duration from the median shot). Explicit CLI flags still
   win because the style is applied before them.
 - Plans store the applied profile under `plan["style"]` for reproducibility.
+- **Learned library** (`--learn`, `--show`, `plan --style auto`): the profile is
+  merged into `studio_data/style/profile.json` (or `--library` /
+  `FRAMAFLUX_STYLE_LIBRARY`), weighted by how many references each side saw, so
+  every new model video improves the style instead of replacing it. The newest
+  readable subtitle style wins. Never commit a personal library; it is local
+  memory under `studio_data/` (gitignored).
+- **Subtitle style from the model**: if an `.ass`/`.ssa` sits next to a
+  reference video (same stem or stem prefix), FramaFlux reads font, size,
+  colours, outline, position, margin, karaoke mode and uppercase from it;
+  Primary is the spoken word and Secondary the base when the file has karaoke.
+  An `.srt` gives only timings. From a burned-in image no style is learned
+  (no OCR) - say so instead of pretending.
 
 Premiere export (E2):
 

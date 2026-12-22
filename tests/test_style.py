@@ -217,6 +217,133 @@ def test_style_files_roundtrip_and_validation(tmp_path: Path) -> None:
         load_style(wrong)
 
 
+# --------------------------------------------------------------------------- subtitle style
+
+
+ASS_SAMPLE = """[Script Info]
+PlayResX: 1080
+PlayResY: 1920
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Georgia,72,&H004AD2FF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,40,40,90,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k20}Salut{\\k30} lume
+"""
+
+
+def test_subtitle_style_from_ass_and_sidecar(tmp_path: Path) -> None:
+    from framaflux.style import subtitle_from_sidecar, subtitle_style_from_ass
+
+    ass = tmp_path / "reel.ass"
+    ass.write_text(ASS_SAMPLE, encoding="utf-8")
+    style = subtitle_style_from_ass(ass)
+    assert style is not None
+    assert style["font"] == "Georgia"
+    assert style["font_size"] == 72
+    assert style["font_size_ratio"] == pytest.approx(72 / 1920, abs=1e-4)
+    # Karaoke: Primary is the spoken word (gold), Secondary the base (white).
+    assert style["color"] == "#FFFFFF"
+    assert style["highlight"] == "#FFD24A"
+    assert style["outline_color"] == "#000000"
+    assert style["position"] == "bottom"
+    assert style["margin_v"] == 90
+    assert style["bold"] is True and style["italic"] is False
+    assert style["highlight_mode"] == "jump"
+    assert style["uppercase"] is False
+
+    video = tmp_path / "reel.mp4"
+    video.write_bytes(b"x")
+    sidecar = subtitle_from_sidecar(video)
+    assert sidecar["kind"] == "ass"
+    assert sidecar["style"]["font"] == "Georgia"
+
+    srt = tmp_path / "other.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nSalut\n", encoding="utf-8")
+    other = tmp_path / "other.mp4"
+    other.write_bytes(b"x")
+    srt_sidecar = subtitle_from_sidecar(other)
+    assert srt_sidecar["kind"] == "srt"
+    assert srt_sidecar["style"] is None
+    assert "SRT" in srt_sidecar["note"]
+
+    missing = tmp_path / "nope.mp4"
+    missing.write_bytes(b"x")
+    assert subtitle_from_sidecar(missing) is None
+
+    # A non-karaoke ASS treats Primary as the text colour and detects uppercase.
+    plain = tmp_path / "plain.ass"
+    plain.write_text(
+        ASS_SAMPLE.replace("{\\k20}Salut{\\k30} lume", "SALUT LUME").replace(
+            "&H004AD2FF,&H00FFFFFF", "&H0000FF00,&H00FFFFFF"
+        ),
+        encoding="utf-8",
+    )
+    plain_style = subtitle_style_from_ass(plain)
+    assert plain_style["color"] == "#00FF00"
+    assert plain_style["uppercase"] is True
+
+
+# --------------------------------------------------------------------------- learned library
+
+
+def test_learned_library_merges_and_roundtrips(tmp_path: Path) -> None:
+    from framaflux.style import (
+        default_library_path,
+        load_library,
+        merge_learned,
+        save_library,
+    )
+
+    first = _profile(bpm=120.0, motion=0.1, flash_rate=0.4)
+    first["subtitle"] = {"source": "a.ass", "style": {"font": "Georgia"}}
+    learned = merge_learned(None, first)
+    assert learned["count"] == 1
+    assert learned["version"] == 1
+    assert learned["learned_at"]
+
+    second = _profile(bpm=130.0, motion=0.3, flash_rate=0.6, aspect="16:9")
+    second["subtitle"] = {"source": "b.ass", "style": {"font": "Inter"}}
+    merged = merge_learned(learned, second)
+    assert merged["count"] == 2
+    assert merged["bpm"] == pytest.approx(125.0)
+    assert merged["motion"] == pytest.approx(0.2)
+    # The newest readable subtitle style wins.
+    assert merged["subtitle"]["style"]["font"] == "Inter"
+    # Aspect follows the weighted votes (1 vertical + 1 horizontal -> keep first).
+    assert merged["aspect"] == "9:16"
+    assert merged["width"] == 1080 and merged["height"] == 1920
+
+    third = merge_learned(merged, _profile(aspect="16:9"))
+    assert third["aspect"] == "16:9"  # now 2 horizontal vs 1 vertical
+    assert (third["width"], third["height"]) == (1920, 1080)
+
+    target = save_library(third, tmp_path / "style" / "profile.json")
+    assert target.is_file()
+    assert load_library(target)["count"] == 3
+    with pytest.raises(FramaFluxError, match="Nu pot citi"):
+        broken = tmp_path / "broken.json"
+        broken.write_text("{x", encoding="utf-8")
+        load_library(broken)
+
+    monkeypatch_env = {"FRAMAFLUX_STYLE_LIBRARY": str(tmp_path / "custom.json")}
+    import os
+
+    old = {key: os.environ.get(key) for key in monkeypatch_env}
+    os.environ.update(monkeypatch_env)
+    try:
+        assert default_library_path() == tmp_path / "custom.json"
+        assert load_library() is None
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 # --------------------------------------------------------------------------- real FFmpeg
 
 
@@ -241,10 +368,16 @@ def _make_reel(path: Path, seconds: float = 1.0) -> None:
             "lavfi",
             "-i",
             f"testsrc=s=160x90:r=30:d={seconds}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:sample_rate=44100:duration={seconds * 3}",
             "-filter_complex",
             "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
             "-map",
             "[v]",
+            "-map",
+            "3:a:0",
             "-c:v",
             "libx264",
             "-preset",
@@ -253,6 +386,9 @@ def _make_reel(path: Path, seconds: float = 1.0) -> None:
             "28",
             "-pix_fmt",
             "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
             str(path),
         ],
         check=True,
@@ -289,6 +425,16 @@ def test_analyze_real_reel_and_folder(tmp_path: Path) -> None:
     assert merged["aspect"] == "16:9"
 
 
+@needs_ffmpeg
+def test_analyze_reel_reads_tempo_from_mp4_audio(tmp_path: Path) -> None:
+    pytest.importorskip("librosa")
+    video = tmp_path / "reel.mp4"
+    _make_reel(video)
+    profile = analyze_reel(video, with_beats=True)
+    # The audio is decoded to WAV before librosa, so MP4 references keep a tempo.
+    assert profile["bpm"] is not None and profile["bpm"] > 0
+
+
 def test_cli_parsers_expose_style_options() -> None:
     from framaflux.cli import build_parser
 
@@ -304,7 +450,7 @@ def test_cli_parsers_expose_style_options() -> None:
 
 
 @needs_ffmpeg
-def test_style_cli_writes_profile_and_plan_uses_it(tmp_path: Path, monkeypatch) -> None:
+def test_style_cli_writes_profile(tmp_path: Path, monkeypatch) -> None:
     reels = tmp_path / "reels"
     reels.mkdir()
     _make_reel(reels / "reel1.mp4")
@@ -314,3 +460,72 @@ def test_style_cli_writes_profile_and_plan_uses_it(tmp_path: Path, monkeypatch) 
     profile = json.loads(out.read_text(encoding="utf-8"))
     assert profile["aspect"] == "16:9"
     assert profile["shots"]["median"] is not None
+
+
+@needs_ffmpeg
+def test_style_cli_learns_and_plan_auto_applies(tmp_path: Path, monkeypatch, capsys) -> None:
+    reels = tmp_path / "reels"
+    reels.mkdir()
+    _make_reel(reels / "reel1.mp4")
+    library = tmp_path / "style" / "profile.json"
+    for _ in range(2):
+        assert (
+            main(
+                [
+                    "style",
+                    str(reels),
+                    "--no-beats",
+                    "--learn",
+                    "--library",
+                    str(library),
+                    "--no-color",
+                ]
+            )
+            == 0
+        )
+    learned = json.loads(library.read_text(encoding="utf-8"))
+    assert learned["count"] == 2
+    assert learned["aspect"] == "16:9"
+
+    capsys.readouterr()
+    assert main(["style", "--show", "--library", str(library), "--json", "--no-color"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["count"] == 2
+
+    # plan --style auto reads the learned library (16:9 here, so landscape).
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    _make_reel(clips / "filmare.mp4")
+    song = tmp_path / "song.wav"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=6",
+            str(song),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    monkeypatch.setenv("FRAMAFLUX_STYLE_LIBRARY", str(library))
+    out = tmp_path / "plan.json"
+    assert (
+        main(
+            [
+                "plan",
+                str(clips),
+                "--music",
+                str(song),
+                "--style",
+                "auto",
+                "--target",
+                "3",
+                "-o",
+                str(out),
+                "--no-color",
+            ]
+        )
+        == 0
+    )
+    plan = json.loads(out.read_text(encoding="utf-8"))
+    assert plan["style"]["count"] == 2
+    assert (plan["project"]["width"], plan["project"]["height"]) == (1920, 1080)

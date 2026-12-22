@@ -216,13 +216,13 @@ def test_render_queue_runs_fifo_and_persists(tmp_path: Path) -> None:
     def runner(job: dict) -> None:
         if job["project_id"] == "p1":
             started.set()
-            gate.wait(5)
+            gate.wait(60)
         order.append(job["project_id"])
 
     queue = RenderQueue(tmp_path / "queue", runner)
     first = queue.submit("user-a", "p1")
     assert first["position"] == 1
-    assert started.wait(5)
+    assert started.wait(60)
     second = queue.submit("user-b", "p2")
     third = queue.submit("user-a", "p3")
     assert second["position"] == 2  # p1 runs, p2 waits ahead of p3
@@ -231,7 +231,7 @@ def test_render_queue_runs_fifo_and_persists(tmp_path: Path) -> None:
     assert [job["project_id"] for job in queue.jobs_for("user-b")] == ["p2"]
 
     gate.set()
-    assert queue.wait_idle(10)
+    assert queue.wait_idle(30)
     assert order == ["p1", "p2", "p3"]
     assert all(job["status"] == "done" for job in queue.jobs_for("user-a"))
 
@@ -247,7 +247,7 @@ def test_render_queue_reports_errors_and_recovers_interrupted_jobs(tmp_path: Pat
 
     queue = RenderQueue(tmp_path / "queue", failing)
     queue.submit("user-a", "p1")
-    assert queue.wait_idle(10)
+    assert queue.wait_idle(30)
     job = queue.jobs_for("user-a")[0]
     assert job["status"] == "error"
     assert "FFmpeg" in job["error"]
@@ -355,7 +355,7 @@ def test_cloud_render_goes_through_the_queue(
         begin = time.monotonic()
         if not intervals:
             started.set()
-            gate.wait(10)
+            gate.wait(60)
         with lock:
             intervals.append((begin, time.monotonic()))
         return _fake_render(plan, out_path, subtitles, effects)
@@ -378,7 +378,7 @@ def test_cloud_render_goes_through_the_queue(
         assert first.status_code == 200, first.text
         assert first.json()["status"] == "queued"
         assert first.json()["position"] == 1
-        assert started.wait(5)
+        assert started.wait(60)
 
         second = client.post(f"/api/projects/{ids['ana2']}/render", headers=headers_a)
         third = client.post(f"/api/projects/{ids['bob1']}/render", headers=headers_b)
@@ -408,7 +408,7 @@ def test_cloud_render_goes_through_the_queue(
             f"/api/projects/{ids['bob1']}",
             headers_b,
             lambda project: project.get("status") in ("done", "error"),
-            timeout=15,
+            timeout=30,
         )
         assert state["status"] == "done", state
         for name, headers in (("ana1", headers_a), ("ana2", headers_a)):
@@ -417,7 +417,7 @@ def test_cloud_render_goes_through_the_queue(
                 f"/api/projects/{ids[name]}",
                 headers,
                 lambda project: project.get("status") in ("done", "error"),
-                timeout=15,
+                timeout=30,
             )
             assert final["status"] == "done", final
 

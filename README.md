@@ -49,10 +49,13 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   ca înainte).
 - **Ordine cronologică** — clipurile sunt așezate după ora filmării din
   metadate (fallback: ordinea din folder), ca să reflecte povestea reală.
-- **Stil din Reels** — dai 2–3 Reels care îți plac (`framaflux style <folder>`) și
-  FramaFlux măsoară ritmul tăieturilor, lungimea cadrelor, mișcarea, flash-urile,
-  paleta, tempo-ul și formatul; profilul JSON se aplică apoi unui montaj nou cu
-  `framaflux plan ... --style stil.json`. Măsurabil și editabil, nu o cutie neagră.
+- **Stil din Reels, învățat** — dai 2–3 Reels care îți plac (`framaflux style <folder>`)
+  și FramaFlux măsoară ritmul tăieturilor, lungimea cadrelor, mișcarea, flash-urile,
+  paleta, tempo-ul și formatul; cu `--learn` profilul se acumulează în biblioteca
+  locală de stil (`studio_data/style/profile.json`), iar `framaflux plan ... --style auto`
+  aplică din start stilul tău învățat. Dacă lângă video-ul model există un `.ass`,
+  se învață și stilul subtitrării (font, mărime, culori, poziție, mod karaoke).
+  Măsurabil și editabil, nu o cutie neagră.
 - **Vertical implicit** — randarea implicită este 9:16 (1080×1920), pentru
   Reels/TikTok/Shorts; `--width 1920 --height 1080` revine la orizontal.
 - **Subtitrări karaoke** — Whisper transcrie local vorbirea, cu timp pe fiecare
@@ -94,7 +97,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 146 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 150 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -302,7 +305,11 @@ framaflux beats "C:\cale\catre\piesa.mp3" -o output/beats.json
 
 # 2a. Stil din 2–3 Reels de referință (ritm, cadre, mișcare, culori, tempo)
 framaflux style "C:\cale\catre\reels" -o output\stil.json
-#    aplică-l unui montaj nou:
+#    învață stilul pentru totdeauna (bibliotecă locală) și folosește-l automat:
+framaflux style "C:\cale\catre\reels" --learn
+framaflux style --show
+framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3" --style auto
+#    sau aplică un singur profil extras:
 framaflux plan "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3" --style output\stil.json
 
 # 2b. Fonturi disponibile pentru subtitrări (✓ = acoperă ă â î ș ț și majusculele)
@@ -385,7 +392,7 @@ Opțiuni utile la `plan`:
 | `--name "Nume"` | numele folderului | Numele proiectului și prefixul fișierelor |
 | `--out output/plan.json` | `output/<nume>_plan.json` | Unde se salvează planul JSON |
 | `--config fisier.json` | — | Suprascrie default-urile din `config.example.json` |
-| `--style stil.json` | — | Aplică profilul de stil extras din Reels (format, ritm, efecte) |
+| `--style stil.json` | — | Aplică profilul de stil extras din Reels (format, ritm, efecte); `--style auto` folosește stilul învățat din bibliotecă |
 
 Randarea scrie în `output/` (ignorat de Git) atât MP4-ul, cât și raportul
 `*.verify.json`. Originalele nu sunt modificate niciodată.
