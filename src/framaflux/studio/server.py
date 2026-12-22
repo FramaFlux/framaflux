@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import unicodedata
 import uuid
 import webbrowser
@@ -103,6 +104,22 @@ def _clean_path(value: str) -> Path:
 
 def _norm_name(name: str) -> str:
     return unicodedata.normalize("NFC", name).strip().casefold()
+
+
+def _read_text(path: Path, attempts: int = 50) -> str:
+    """Read a file that a background job may be atomically replacing.
+
+    On Windows the replace and a concurrent open can briefly exclude each
+    other; retrying a few hundred milliseconds turns that race into a wait.
+    """
+    for attempt in range(attempts):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.02)
+    raise AssertionError("unreachable")
 
 
 def _audio_files(directory: Path) -> list[Path]:
@@ -370,7 +387,7 @@ class ProjectStore:
         if not path.is_file():
             raise HTTPException(status_code=404, detail="Proiectul nu există.")
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(_read_text(path))
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail=f"Proiect corupt: {exc}") from exc
         if not isinstance(payload, dict):
@@ -387,7 +404,7 @@ class ProjectStore:
         items: list[dict[str, Any]] = []
         for path in self.projects.glob("*/project.json"):
             try:
-                project = json.loads(path.read_text(encoding="utf-8"))
+                project = json.loads(_read_text(path))
             except (OSError, ValueError):
                 continue
             plan = project.get("plan") or {}
@@ -432,7 +449,7 @@ class ProjectStore:
         """A server restart cannot resume an in-flight FFmpeg job."""
         for path in self.projects.glob("*/project.json"):
             try:
-                project = json.loads(path.read_text(encoding="utf-8"))
+                project = json.loads(_read_text(path))
             except (OSError, ValueError):
                 continue
             if project.get("status") in BUSY_STATUSES:
@@ -465,7 +482,7 @@ class FinalStore:
             raise HTTPException(status_code=404, detail="Proiectul final nu există.")
         with self._lock:
             try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
+                payload = json.loads(_read_text(path))
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=500, detail=f"Proiect final corupt: {exc}") from exc
         if not isinstance(payload, dict):
@@ -492,7 +509,7 @@ class FinalStore:
         items: list[dict[str, Any]] = []
         for path in self.projects.glob("*/final.json"):
             try:
-                project = json.loads(path.read_text(encoding="utf-8"))
+                project = json.loads(_read_text(path))
             except (OSError, ValueError):
                 continue
             if not isinstance(project, dict):
@@ -525,7 +542,7 @@ class FinalStore:
         }
         for path in self.projects.glob("*/final.json"):
             try:
-                project = json.loads(path.read_text(encoding="utf-8"))
+                project = json.loads(_read_text(path))
             except (OSError, ValueError):
                 continue
             if not isinstance(project, dict):
@@ -555,7 +572,7 @@ class FinalStore:
         if not path.is_file():
             raise HTTPException(status_code=404, detail="Uploadul nu există.")
         try:
-            meta = json.loads(path.read_text(encoding="utf-8"))
+            meta = json.loads(_read_text(path))
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail=f"Upload corupt: {exc}") from exc
         if not isinstance(meta, dict):
@@ -1270,7 +1287,7 @@ def create_app(
         if not path.is_file():
             raise HTTPException(status_code=404, detail="Uploadul nu există.")
         try:
-            meta = json.loads(path.read_text(encoding="utf-8"))
+            meta = json.loads(_read_text(path))
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail=f"Upload corupt: {exc}") from exc
         return meta
@@ -1854,7 +1871,7 @@ def create_app(
             return result["report"]
         path = store.project_dir(project_id) / "verify.json"
         if path.is_file():
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(_read_text(path))
         raise HTTPException(status_code=404, detail="Raportul nu este disponibil.")
 
     @app.get("/api/projects/{project_id}/plan")

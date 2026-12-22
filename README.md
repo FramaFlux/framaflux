@@ -100,7 +100,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 151 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 152 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -298,6 +298,12 @@ lent, deci poate fi schimbat din interfață sau cu `--model`.
 ```powershell
 # 0. Interfața web locală (recomandat pentru prima folosire)
 framaflux studio
+
+# 0b. Sau tot lanțul dintr-o comandă: plan → raport → randare → verificare
+framaflux auto "C:\cale\catre\clipuri" --music "C:\cale\catre\piesa.mp3"
+#    --effects  aplică efectele HyperFrames din plan (stilul învățat)
+#    --subtitles generează și arde subtitrările karaoke
+#    -o output\custom.mp4, --plan-out output\plan.json, --no-report, --no-verify
 
 # 1. Verifică mediul
 framaflux doctor

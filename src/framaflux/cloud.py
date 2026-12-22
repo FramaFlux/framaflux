@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -69,7 +70,15 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
         temp.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
-        temp.replace(path)
+        # Windows can refuse the replace while another thread reads the file.
+        for attempt in range(50):
+            try:
+                temp.replace(path)
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.02)
     finally:
         if temp.exists():
             temp.unlink()

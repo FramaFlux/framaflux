@@ -37,6 +37,7 @@ framaflux studio                                   # local web UI at http://127.
 framaflux scan  "<clip folder>" -o output/scan.json
 framaflux beats "<music file>" -o output/beats.json
 framaflux plan  "<clip folder>" --music "<music>"  # scan + beats + EDL JSON
+framaflux auto  "<clip folder>" --music "<music>"  # plan -> report -> render -> verify in one go
 framaflux report output/<slug>_plan.json            # Markdown plan report (review before render)
 framaflux style "<reels folder>" -o output/stil.json  # measurable style profile from 2-3 Reels
 framaflux style "<reels folder>" --learn          # accumulate it in the learned library
@@ -101,6 +102,10 @@ Project state lives in `studio_data/` (ignored by Git). `--mode cloud` disables
 local folder access; it is the switch the future framaflux.ro deployment uses.
 The Studio UI has two workflows: "Montaj pe ritm" (legacy plan flow) and
 "Video final" (3 skippable steps: Video final → Text & voce → Stil & randare).
+
+`auto` takes the same plan options plus `-o` (MP4), `--plan-out`, `--no-report`,
+`--no-verify`, `--effects` (apply the plan's HyperFrames effects) and
+`--subtitles` (generate karaoke subtitles from speech and burn them).
 
 `plan` options: `--target 60`, `--cut-mode music|fixed` (default `music`),
 `--every N` (fixed-mode spacing, default 2; passing it alone switches to

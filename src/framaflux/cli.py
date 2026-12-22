@@ -97,6 +97,67 @@ def _sub(
     return parser
 
 
+def _add_plan_arguments(
+    parser: argparse.ArgumentParser, *, plan_output: bool = True
+) -> None:
+    """Options shared by `plan` and `auto` (auto keeps -o for the final MP4)."""
+    parser.add_argument("folder", help="Folderul cu clipuri video.")
+    parser.add_argument("--music", required=True, help="Piesa audio (soundtrack).")
+    if plan_output:
+        parser.add_argument(
+            "-o",
+            "--out",
+            dest="plan_out",
+            help="Fișierul plan JSON (implicit output/<nume>_plan.json).",
+        )
+    else:
+        parser.add_argument(
+            "--plan-out",
+            dest="plan_out",
+            help="Fișierul plan JSON (implicit output/<nume>_plan.json).",
+        )
+    parser.add_argument("--name", help="Numele proiectului (implicit numele folderului).")
+    parser.add_argument("--target", type=float, help="Durata țintă în secunde (implicit 60).")
+    parser.add_argument(
+        "--cut-mode",
+        choices=("music", "fixed"),
+        help="Mod tăieturi: music (automat după muzică, implicit) sau fixed (la fiecare N bătăi).",
+    )
+    parser.add_argument(
+        "--every",
+        type=int,
+        help="Tăietură la fiecare N bătăi pentru modul fixed; dacă e dat singur activează fixed.",
+    )
+    parser.add_argument(
+        "--clips",
+        type=int,
+        help="Număr țintă de clipuri folosite (ex. 65): alege cele mai potrivite după interes, în ordinea filmării. 0 = automat.",
+    )
+    parser.add_argument("--fade-out", type=float, help="Fade-out audio în secunde (implicit 1.5).")
+    parser.add_argument("--lufs", type=float, help="Ținta de volum LUFS (implicit -14).")
+    parser.add_argument("--width", type=int, help="Lățime (implicit 1080, vertical 9:16).")
+    parser.add_argument("--height", type=int, help="Înălțime (implicit 1920, vertical 9:16).")
+    parser.add_argument("--fps", type=int, help="Cadre pe secundă (implicit 30).")
+    parser.add_argument(
+        "--order",
+        choices=("chronological", "folder"),
+        help="Ordinea clipurilor: chronological după data filmării (implicit) sau folder.",
+    )
+    parser.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
+    parser.add_argument(
+        "--style",
+        help=(
+            "Profilul de stil JSON extras din Reels (`framaflux style`) sau `auto` "
+            "pentru stilul învățat, aplicat planului."
+        ),
+    )
+    parser.add_argument(
+        "--no-style",
+        action="store_true",
+        help="Nu aplica automat stilul învățat din bibliotecă.",
+    )
+
+
 def _add_style_arguments(parser: argparse.ArgumentParser) -> None:
     """Font, colors and karaoke options shared by transcribe/final."""
     parser.add_argument(
@@ -245,48 +306,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_beats.add_argument("-o", "--out", help="Salvează analiza într-un fișier JSON.")
 
     p_plan = _sub(commands, "plan", "Construiește planul de montaj (EDL JSON) pe ritm.")
-    p_plan.add_argument("folder", help="Folderul cu clipuri video.")
-    p_plan.add_argument("--music", required=True, help="Piesa audio (soundtrack).")
-    p_plan.add_argument("-o", "--out", help="Fișierul plan JSON (implicit output/<nume>_plan.json).")
-    p_plan.add_argument("--name", help="Numele proiectului (implicit numele folderului).")
-    p_plan.add_argument("--target", type=float, help="Durata țintă în secunde (implicit 60).")
-    p_plan.add_argument(
-        "--cut-mode",
-        choices=("music", "fixed"),
-        help="Mod tăieturi: music (automat după muzică, implicit) sau fixed (la fiecare N bătăi).",
+    _add_plan_arguments(p_plan)
+
+    p_auto = _sub(
+        commands,
+        "auto",
+        "Dintr-o suflare: plan → raport → randare → verificare (opțional efecte și subtitrări).",
     )
-    p_plan.add_argument(
-        "--every",
-        type=int,
-        help="Tăietură la fiecare N bătăi pentru modul fixed; dacă e dat singur activează fixed.",
+    _add_plan_arguments(p_auto, plan_output=False)
+    p_auto.add_argument("-o", "--out", help="Fișierul MP4 de ieșire.")
+    p_auto.add_argument(
+        "--no-verify", action="store_true", help="Nu rula verificarea automată după randare."
     )
-    p_plan.add_argument(
-        "--clips",
-        type=int,
-        help="Număr țintă de clipuri folosite (ex. 65): alege cele mai potrivite după interes, în ordinea filmării. 0 = automat.",
+    p_auto.add_argument(
+        "--no-report", action="store_true", help="Nu genera raportul Markdown al planului."
     )
-    p_plan.add_argument("--fade-out", type=float, help="Fade-out audio în secunde (implicit 1.5).")
-    p_plan.add_argument("--lufs", type=float, help="Ținta de volum LUFS (implicit -14).")
-    p_plan.add_argument("--width", type=int, help="Lățime (implicit 1080, vertical 9:16).")
-    p_plan.add_argument("--height", type=int, help="Înălțime (implicit 1920, vertical 9:16).")
-    p_plan.add_argument("--fps", type=int, help="Cadre pe secundă (implicit 30).")
-    p_plan.add_argument(
-        "--order",
-        choices=("chronological", "folder"),
-        help="Ordinea clipurilor: chronological după data filmării (implicit) sau folder.",
-    )
-    p_plan.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
-    p_plan.add_argument(
-        "--style",
-        help=(
-            "Profilul de stil JSON extras din Reels (`framaflux style`) sau `auto` "
-            "pentru stilul învățat, aplicat planului."
-        ),
-    )
-    p_plan.add_argument(
-        "--no-style",
+    p_auto.add_argument(
+        "--effects",
         action="store_true",
-        help="Nu aplica automat stilul învățat din bibliotecă.",
+        help="Aplică efectele HyperFrames configurate în plan (stilul învățat le activează).",
+    )
+    p_auto.add_argument(
+        "--subtitles",
+        action="store_true",
+        help="Generează subtitrările karaoke din vorbire și le arde în MP4.",
     )
 
     p_style = _sub(
@@ -800,8 +843,8 @@ def _cmd_beats(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_plan(args: argparse.Namespace) -> int:
-    brand.emit(brand.banner())
+def _plan_from_args(args: argparse.Namespace) -> tuple[dict[str, Any], Path]:
+    """Shared by `plan` and `auto`: scan, beats, style and the saved plan JSON."""
     cfg = load_config(args.config)
     # Drop a model video in the inbox and it is learned here, before planning.
     learned = auto_learn(
@@ -898,8 +941,18 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         + brand.cream(f"{bpm_text} BPM · {beat_data['beat_count']} bătăi · {beat_data['duration']:.1f}s")
     )
     plan = build_plan(scan, beat_data, cfg)
-    out_path = Path(args.out) if args.out else Path("output") / f"{plan['project']['slug']}_plan.json"
+    out_path = (
+        Path(args.plan_out)
+        if args.plan_out
+        else Path("output") / f"{plan['project']['slug']}_plan.json"
+    )
     saved = write_json(out_path, plan)
+    return plan, saved
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan, saved = _plan_from_args(args)
     print_plan(plan, str(saved))
     brand.emit(
         "  "
@@ -1099,23 +1152,26 @@ def _effects_from_args(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _cmd_render(args: argparse.Namespace) -> int:
-    brand.emit(brand.banner())
-    plan = _read_json(args.plan, "Planul")
-    validate_plan(plan)
+def _plan_effects(plan: dict[str, Any], enabled: bool) -> dict[str, Any] | None:
+    """The plan's HyperFrames effects, normalized, when they are wanted and active."""
+    if not enabled:
+        return None
+    base_effects = plan.get("effects") if isinstance(plan.get("effects"), dict) else {}
+    effects = normalize_effects({**base_effects, "enabled": True})
+    if not any(effects[name]["enabled"] for name in ("flash", "zoom", "title")):
+        return None
+    return effects
+
+
+def _render_and_verify(
+    plan: dict[str, Any],
+    out: str | Path | None,
+    subtitles: Path | None,
+    effects: dict[str, Any] | None,
+    no_verify: bool,
+) -> int:
+    """Render, then verify. Shared by `render` and `auto`."""
     diag = plan["diagnostics"]
-    subtitles: Path | None = None
-    if args.subtitles:
-        subtitles = (
-            default_subtitles_path(plan) if args.subtitles == "auto" else Path(args.subtitles)
-        )
-    effects: dict[str, Any] | None = None
-    if getattr(args, "effects", False):
-        base_effects = plan.get("effects") if isinstance(plan.get("effects"), dict) else {}
-        effects = {**base_effects, "enabled": True}
-        effects = normalize_effects(effects)
-        if not any(effects[name]["enabled"] for name in ("flash", "zoom", "title")):
-            effects = None
     brand.emit(
         "  "
         + brand.muted("Randez ")
@@ -1137,7 +1193,7 @@ def _cmd_render(args: argparse.Namespace) -> int:
             + brand.cream(", ".join(name for name in ("flash", "zoom", "title") if effects[name]["enabled"]))
             + brand.muted(" (HyperFrames)")
         )
-    result = render_plan(plan, args.out, subtitles=subtitles, effects=effects)
+    result = render_plan(plan, out, subtitles=subtitles, effects=effects)
     brand.emit(
         "  "
         + brand.gold("✓")
@@ -1153,7 +1209,7 @@ def _cmd_render(args: argparse.Namespace) -> int:
             + brand.cream(str(result["effects"].get("project")))
         )
     brand.emit()
-    if args.no_verify:
+    if no_verify:
         return 0
 
     out_path = Path(result["output"])
@@ -1164,6 +1220,39 @@ def _cmd_render(args: argparse.Namespace) -> int:
     brand.emit("  " + brand.muted("Raport: ") + brand.gold(str(report_path)))
     brand.emit()
     return 0 if report["ok"] else 1
+
+
+def _cmd_render(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    plan = _read_json(args.plan, "Planul")
+    validate_plan(plan)
+    subtitles: Path | None = None
+    if args.subtitles:
+        subtitles = (
+            default_subtitles_path(plan) if args.subtitles == "auto" else Path(args.subtitles)
+        )
+    effects = _plan_effects(plan, bool(getattr(args, "effects", False)))
+    return _render_and_verify(plan, args.out, subtitles, effects, args.no_verify)
+
+
+def _cmd_auto(args: argparse.Namespace) -> int:
+    """The whole chain in one command: plan, report, (subtitles), render, verify."""
+    brand.emit(brand.banner())
+    plan, saved = _plan_from_args(args)
+    print_plan(plan, str(saved))
+    if not args.no_report:
+        report_path = export_report(plan, None, plan_path=saved)
+        brand.emit("  " + brand.muted("Raport plan: ") + brand.gold(str(report_path)))
+    subtitles: Path | None = None
+    if args.subtitles:
+        brand.emit("  " + brand.muted("› Generez subtitrările karaoke din vorbire..."))
+        subtitle_result = build_subtitles(plan)
+        subtitles = Path(subtitle_result["paths"]["ass"])
+        brand.emit("  " + brand.muted(describe_subtitles(subtitle_result)))
+    effects = _plan_effects(plan, bool(args.effects))
+    if args.effects and effects is None:
+        brand.emit("  " + brand.warn("! Efectele nu sunt active în plan; randez fără ele."))
+    return _render_and_verify(plan, args.out, subtitles, effects, args.no_verify)
 
 
 def _cmd_effects(args: argparse.Namespace) -> int:
@@ -1674,6 +1763,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "plan":
             return _cmd_plan(args)
+
+        if args.command == "auto":
+            return _cmd_auto(args)
 
         if args.command == "style":
             return _cmd_style(args)

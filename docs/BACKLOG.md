@@ -17,6 +17,13 @@ următoarei etape, nu în mijlocul unei randări.
 - [ ] Publicare pe YouTube/TikTok/Reels (opțional, cu confirmare).
 - [ ] Publicarea modului cloud pe framaflux.ro (găzduire, HTTPS, backup, limite de cont).
 
+## Simplificare pentru utilizator
+- [x] O singură comandă `framaflux auto "<folder>" --music "<piesa>"` care face plan → raport → randare → verificare (efectele și subtitrările sunt opt-in: `--effects`, `--subtitles`). ✅ implementată
+- [ ] Fără scripturi `.bat`/`.cmd` în repo (declanșează euristici de antivirus): launcherul devine opțiune Python (`framaflux studio --background`).
+- [ ] Extras de instalare `all` (sau `framaflux setup`) care instalează tot ce e nevoie dintr-o dată.
+- [ ] Ghid scurt de instalare pe un calculator nou (clone → venv → setup → studio).
+- [ ] Deploy pe `framaflux.ro` (Docker + CI) ca utilizatorul final să nu instaleze nimic.
+
 ## Tehnic
 - [ ] Cache pentru analiza audio și metadata clipurilor.
 - [ ] Procesare paralelă a clipurilor.

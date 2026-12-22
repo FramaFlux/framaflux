@@ -66,6 +66,50 @@ def _make_click_track(path: Path, duration: float = 8.0) -> None:
     sf.write(str(path), y.astype("float32"), sr)
 
 
+def test_auto_command_runs_the_whole_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("librosa")
+    pytest.importorskip("soundfile")
+    from framaflux.cli import main
+
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    _make_clip(clips / "clip1.mp4", "320x180", 0)
+    _make_clip(clips / "clip2.mp4", "320x180", 120)
+    music = tmp_path / "beat.wav"
+    _make_click_track(music)
+
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "renders" / "auto.mp4"
+    plan_out = tmp_path / "auto_plan.json"
+    code = main(
+        [
+            "auto",
+            str(clips),
+            "--music",
+            str(music),
+            "--target",
+            "4",
+            "--width",
+            "320",
+            "--height",
+            "180",
+            "--fps",
+            "24",
+            "--plan-out",
+            str(plan_out),
+            "-o",
+            str(out),
+            "--no-color",
+        ]
+    )
+    assert code == 0
+    assert plan_out.is_file() and out.is_file()
+    assert out.with_suffix(".verify.json").is_file()
+    report = tmp_path / "output" / "clips_raport.md"
+    assert report.is_file()
+    assert report.read_text(encoding="utf-8").startswith("# FramaFlux")
+
+
 def test_full_pipeline_from_folder_to_verified_mp4(tmp_path: Path) -> None:
     pytest.importorskip("librosa")
     pytest.importorskip("soundfile")

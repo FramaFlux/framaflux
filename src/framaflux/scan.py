@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -302,7 +303,16 @@ def write_json(path: str | Path, payload: Any) -> Path:
     temp = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         temp.write_text(text, encoding="utf-8")
-        temp.replace(target)
+        # On Windows a concurrent reader can briefly block the replace with
+        # "Access is denied"; retry instead of failing the job.
+        for attempt in range(50):
+            try:
+                temp.replace(target)
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.02)
     finally:
         if temp.exists():
             temp.unlink()
