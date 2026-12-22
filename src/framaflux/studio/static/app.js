@@ -2688,12 +2688,17 @@
     $("#finalCueAdd").addEventListener("click", () => {
       const container = $("#finalCueEditor");
       const rows = $$("#finalCueEditor .cue-row");
-      const last = rows[rows.length - 1];
-      const start = last ? num(last.querySelector('[data-field="end"]').value, 0) : 0;
-      container.insertAdjacentHTML(
-        "beforeend",
-        cueRowHtml({ start, end: start + 2, text: "" }, rows.length)
-      );
+      // Insert next to the row the user is working in, not always at the end.
+      const focused = document.activeElement?.closest?.("#finalCueEditor .cue-row") || null;
+      const anchor = focused || rows[rows.length - 1] || null;
+      const start = anchor ? num(anchor.querySelector('[data-field="end"]').value, 0) : 0;
+      const html = cueRowHtml({ start, end: start + 2, text: "" }, rows.length);
+      if (anchor) anchor.insertAdjacentHTML("afterend", html);
+      else container.insertAdjacentHTML("beforeend", html);
+      const inserted = anchor
+        ? anchor.nextElementSibling
+        : container.querySelector(".cue-row:last-of-type");
+      inserted?.querySelector('[data-field="text"]')?.focus();
     });
     $("#finalCueEditor").addEventListener("click", (event) => {
       const button = event.target.closest("[data-remove]");
