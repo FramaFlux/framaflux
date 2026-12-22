@@ -407,6 +407,8 @@ framaflux/
 
 17. ~~Stilul în proiect, învățat automat: `style/profile.json` (versionat, călătorește cu proiectul pe alt calculator/server), învățare automată a video-urilor noi din `media/model` la fiecare plan (amprentă de conținut, fără dubluri), aplicare automată a stilului învățat (`--no-style` oprește), teste de memorie după ștergerea video-urilor.~~ ✅ „Totul în proiect": pe un calculator nou dai doar calea către video-uri, iar stilul învățat e deja acolo.
 
+18. ~~Modelul ca input direct: `--model` la `plan`/`auto` și câmpul „Video model pentru stil" în Studio; învățat o singură dată înainte de plan, stilul aplicat automat, 3 teste noi.~~ ✅ Aceeași linie de cale ca la clipuri și piesă, fără comenzi separate.
+
 ---
 
 ## 16. Glosar

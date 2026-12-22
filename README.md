@@ -100,7 +100,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 152 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 155 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -155,7 +155,9 @@ două fluxuri alese din bara de sus:
 Totul rulează pe calculatorul tău; clipurile nu pleacă nicăieri în modul local.
 În pasul **Surse**, lipește folderul cu clipuri; câmpul **Piesa audio** poate
 rămâne gol (se folosește singura piesă audio din folder) sau poți scrie doar
-numele fișierului. La **Reglajele tale**, câmpul **Clipuri folosite** (0 =
+numele fișierului. La **Reglajele tale**, câmpul **Video model pentru stil** (opțional) indică un
+video sau un folder din care proiectul învață stilul înainte de plan (o singură
+dată per video; stilul rămâne în `style/profile.json`). Câmpul **Clipuri folosite** (0 =
 automat) limitează montajul la cele mai potrivite N cadre — de exemplu `65`
 dintr-un folder cu 132 — păstrate în ordinea filmării; același câmp apare și în
 cardul **Regenerează planul**, ca să încerci rapid alt număr fără reîncărcare.
@@ -403,6 +405,7 @@ Opțiuni utile la `plan`:
 | `--name "Nume"` | numele folderului | Numele proiectului și prefixul fișierelor |
 | `--out output/plan.json` | `output/<nume>_plan.json` | Unde se salvează planul JSON |
 | `--config fisier.json` | — | Suprascrie default-urile din `config.example.json` |
+| `--model cale` | — | Video sau folder model: îl învață o singură dată (stil, culori, efecte) înainte de plan |
 | `--style stil.json` | — | Aplică profilul de stil extras din Reels (format, ritm, efecte); `--style auto` folosește stilul învățat din bibliotecă |
 
 Randarea scrie în `output/` (ignorat de Git) atât MP4-ul, cât și raportul

@@ -845,6 +845,53 @@ def auto_learn(
     return result
 
 
+def learn_model(
+    source: str | Path,
+    library_path: str | Path | None = None,
+    *,
+    with_beats: bool = True,
+    progress: Any = None,
+) -> dict[str, Any]:
+    """Learn from one video or a folder of model videos (used by --model).
+
+    Same memory as :func:`auto_learn`: a video is learned once (content
+    fingerprint), the rest of the library is kept, and the source can be
+    deleted afterwards.
+    """
+    path = Path(source)
+    if path.is_dir():
+        return auto_learn(
+            path, library_path, with_beats=with_beats, progress=progress
+        )
+    if not path.is_file():
+        raise FramaFluxError(f"Video-ul model nu există: {path}")
+    library = load_library(library_path)
+    known = set((library or {}).get("seen") or [])
+    for reference in (library or {}).get("references") or []:
+        if reference.get("fingerprint"):
+            known.add(reference["fingerprint"])
+    fingerprint = fingerprint_file(path)
+    result: dict[str, Any] = {
+        "inbox": str(path.parent),
+        "path": str(Path(library_path) if library_path else default_library_path()),
+        "learned": 0,
+        "skipped": 1 if fingerprint in known else 0,
+        "files": [],
+        "library": library,
+    }
+    if fingerprint in known:
+        return result
+    if progress is not None:
+        progress(path.name)
+    profile = analyze_reference(path, with_beats=with_beats)
+    library = merge_learned(library, profile)
+    save_library(library, library_path)
+    result["learned"] = 1
+    result["files"] = [path.name]
+    result["library"] = library
+    return result
+
+
 # --------------------------------------------------------------------------- files and text
 
 

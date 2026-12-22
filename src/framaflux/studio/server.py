@@ -60,6 +60,7 @@ from ..premiere import build_fcp7_xml
 from ..render import render_final_video, render_plan
 from ..report import build_plan_report
 from ..scan import VIDEO_EXTENSIONS, probe_clip, scan_folder, write_json
+from ..style import apply_style_to_config, learn_model, load_library
 from ..subtitles import DEFAULT_STYLE as DEFAULT_SUBTITLE_STYLE
 from ..subtitles import build_subtitles, prepare_style
 from ..transcribe import DEFAULT_LANGUAGE as DEFAULT_TRANSCRIBE_LANGUAGE
@@ -272,6 +273,7 @@ def _unique_path(folder: Path, filename: str) -> Path:
 
 class PlanSettings(BaseModel):
     name: str | None = Field(default=None, max_length=80)
+    model: str | None = Field(default=None, max_length=2048)
     target_duration: float = Field(default=60.0, gt=1, le=600)
     cut_mode: Literal["music", "fixed"] = "music"
     cut_every_beats: int = Field(default=2, ge=1, le=16)
@@ -587,6 +589,11 @@ def _config_from_settings(settings: PlanSettings) -> dict[str, Any]:
             detail="Lățimea și înălțimea trebuie să fie numere pare pentru H.264.",
         )
     cfg = load_config()
+    # The style the project has learned travels with it and shapes new plans;
+    # explicit Studio settings still win for everything the user controls.
+    learned = load_library()
+    if learned:
+        cfg = apply_style_to_config(cfg, learned)
     cfg["project"].update(
         {
             "name": settings.name,
@@ -615,8 +622,29 @@ def _config_from_settings(settings: PlanSettings) -> dict[str, Any]:
 
 
 def _build_plan_for_project(
-    project: dict[str, Any], folder: Path, music: Path, settings: PlanSettings
+    project: dict[str, Any],
+    folder: Path,
+    music: Path,
+    settings: PlanSettings,
+    mode: str = "local",
 ) -> dict[str, Any]:
+    model_info: dict[str, Any] | None = None
+    if settings.model:
+        if mode != "local":
+            raise HTTPException(
+                status_code=403,
+                detail="Modul cloud nu permite accesul la video-uri model locale; încarcă materialul.",
+            )
+        try:
+            learned = learn_model(settings.model)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        model_info = {
+            "path": settings.model,
+            "learned": learned.get("learned", 0),
+            "files": learned.get("files") or [],
+            "references": int((learned.get("library") or {}).get("count") or 0),
+        }
     cfg = _config_from_settings(settings)
     scan = scan_folder(folder)
     beat_data = analyze_beats(music)
@@ -624,6 +652,7 @@ def _build_plan_for_project(
     project["scan"] = scan
     project["beats"] = beat_data
     project["plan"] = plan
+    project["style_model"] = model_info
     project["settings"] = settings.model_dump()
     project["status"] = STATUS_READY
     project["progress"] = None
@@ -1310,7 +1339,7 @@ def create_app(
         }
         project = store.create(source, payload.settings)
         try:
-            project = _build_plan_for_project(project, folder, music, payload.settings)
+            project = _build_plan_for_project(project, folder, music, payload.settings, studio_mode)
         except FramaFluxError as exc:
             project["status"] = STATUS_ERROR
             project["error"] = str(exc)
@@ -1332,7 +1361,7 @@ def create_app(
         }
         project = store.create(source, payload.settings)
         try:
-            project = _build_plan_for_project(project, folder, music, payload.settings)
+            project = _build_plan_for_project(project, folder, music, payload.settings, studio_mode)
         except FramaFluxError as exc:
             project["status"] = STATUS_ERROR
             project["error"] = str(exc)
@@ -1361,7 +1390,7 @@ def create_app(
                 detail="Fișierele sursă nu mai sunt disponibile; creează un proiect nou.",
             )
         try:
-            project = _build_plan_for_project(project, folder, music, payload.settings)
+            project = _build_plan_for_project(project, folder, music, payload.settings, studio_mode)
         except FramaFluxError as exc:
             project["status"] = STATUS_ERROR
             project["error"] = str(exc)

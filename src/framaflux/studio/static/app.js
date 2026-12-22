@@ -486,6 +486,7 @@
     const cut = parseCutChoice($("#cutMode").value);
     return {
       name: $("#projectName").value.trim() || null,
+      model: $("#styleModelPath").value.trim() || null,
       target_duration: num($("#targetDuration").value, 60),
       cut_mode: cut.cut_mode,
       cut_every_beats: cut.cut_every_beats,
@@ -730,6 +731,7 @@
       `${diag.repeated_uses || 0} refolosiri`;
 
     const settings = project.settings || {};
+    if ($("#styleModelPath")) $("#styleModelPath").value = settings.model || "";
     $("#replanTarget").value = settings.target_duration ?? 60;
     $("#replanClips").value = settings.target_clips ?? 0;
     setCutChoice($("#replanCut"), settings);

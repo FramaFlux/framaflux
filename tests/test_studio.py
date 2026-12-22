@@ -984,3 +984,86 @@ def test_render_with_effects_passes_options_and_validates(
     assert calls[0]["effects"]["zoom"]["enabled"] is False
     assert state["result"]["effects"]["active"] == ["flash", "title"]
     assert state["effects"]["status"] == "done"
+
+
+def test_style_model_is_learned_and_settings_persist(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    learned: list[str] = []
+
+    def fake_learn(path, **kwargs):
+        learned.append(str(path))
+        return {"learned": 1, "files": ["model.mp4"], "library": {"count": 3}}
+
+    monkeypatch.setattr(studio_server, "learn_model", fake_learn)
+    folder, music = _make_sources(tmp_path)
+    model_path = str(tmp_path / "model")
+    response = client.post(
+        "/api/projects/local",
+        json={
+            "folder": str(folder),
+            "music": str(music),
+            "settings": {**SETTINGS, "model": model_path},
+        },
+    )
+    assert response.status_code == 200, response.text
+    project = response.json()
+    assert learned == [model_path]
+    assert project["settings"]["model"] == model_path
+    assert project["style_model"] == {
+        "path": model_path,
+        "learned": 1,
+        "files": ["model.mp4"],
+        "references": 3,
+    }
+
+    def boom(path, **kwargs):
+        raise studio_server.FramaFluxError("Modelul nu poate fi citit.")
+
+    monkeypatch.setattr(studio_server, "learn_model", boom)
+    bad = client.post(
+        "/api/projects/local",
+        json={
+            "folder": str(folder),
+            "music": str(music),
+            "settings": {**SETTINGS, "model": model_path},
+        },
+    )
+    assert bad.status_code == 422
+    assert "Modelul" in bad.json()["detail"]
+
+
+def test_learned_style_shapes_studio_plans(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "style.json"
+    library.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "count": 2,
+                "aspect": "9:16",
+                "width": 1080,
+                "height": 1920,
+                "bpm": 120.0,
+                "shots": {"median": 1.0},
+                "flash_rate": 0.5,
+                "motion": 0.1,
+                "palette": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FRAMAFLUX_STYLE_LIBRARY", str(library))
+    folder, music = _make_sources(tmp_path)
+    response = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    )
+    assert response.status_code == 200, response.text
+    effects = response.json()["plan"]["effects"]
+    assert effects["enabled"] is True
+    assert effects["flash"]["enabled"] is True
+    assert effects["flash"]["every_beats"] == 4  # 0.5 flashes/s at 120 BPM
+    assert effects["zoom"]["scale"] == pytest.approx(1.06)
+    assert response.json()["plan"]["style"]["count"] == 2

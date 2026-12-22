@@ -55,6 +55,7 @@ from .style import (
     apply_style_to_config,
     auto_learn,
     describe_style,
+    learn_model,
     load_library,
     load_style,
     merge_learned,
@@ -144,6 +145,13 @@ def _add_plan_arguments(
         help="Ordinea clipurilor: chronological după data filmării (implicit) sau folder.",
     )
     parser.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
+    parser.add_argument(
+        "--model",
+        help=(
+            "Video model (fișier sau folder) din care se învață stilul înainte de plan; "
+            "fiecare video se învață o singură dată, iar biblioteca se păstrează."
+        ),
+    )
     parser.add_argument(
         "--style",
         help=(
@@ -862,6 +870,38 @@ def _plan_from_args(args: argparse.Namespace) -> tuple[dict[str, Any], Path]:
             )
             + brand.muted(" · stilul se păstrează")
         )
+    if getattr(args, "model", None):
+        try:
+            same_as_inbox = Path(args.model).resolve() == Path(learned["inbox"]).resolve()
+        except OSError:
+            same_as_inbox = False
+        if same_as_inbox:
+            # The inbox step above already learned this folder.
+            from_model = learned
+        else:
+            from_model = learn_model(
+                args.model,
+                progress=lambda name: brand.emit(
+                    "  "
+                    + brand.muted("› Învăț din video-ul model ")
+                    + brand.cream(name)
+                    + brand.muted(" ...")
+                ),
+            )
+        brand.emit(
+            "  "
+            + brand.muted("› Model: ")
+            + brand.cream(str(args.model))
+            + brand.muted(
+                (
+                    f" · {from_model['learned']} video-uri noi învățate"
+                    if from_model.get("learned")
+                    else " · deja învățat (nu adaug din nou)"
+                )
+                + f" · {int((from_model.get('library') or {}).get('count') or 0)} referințe în bibliotecă"
+            )
+        )
+        learned["library"] = from_model.get("library") or learned.get("library")
     style_profile: dict[str, Any] | None = None
     if getattr(args, "style", None):
         raw_style = str(args.style).strip()

@@ -475,6 +475,32 @@ def test_auto_learn_learns_once_and_remembers_after_deletion(tmp_path: Path) -> 
 
 
 @needs_ffmpeg
+def test_learn_model_file_and_folder(tmp_path: Path) -> None:
+    from framaflux.style import learn_model, load_library
+
+    model = tmp_path / "model.mp4"
+    _make_reel(model, seconds=0.8)
+    library = tmp_path / "lib.json"
+    first = learn_model(model, library, with_beats=False)
+    assert first["learned"] == 1 and first["files"] == ["model.mp4"]
+    assert load_library(library)["count"] == 1
+
+    # The same video is never learned twice (content fingerprint).
+    again = learn_model(model, library, with_beats=False)
+    assert again["learned"] == 0 and again["skipped"] == 1
+
+    models = tmp_path / "models"
+    models.mkdir()
+    _make_reel(models / "m2.mp4", seconds=1.2)
+    batch = learn_model(models, library, with_beats=False)
+    assert batch["learned"] == 1
+    assert load_library(library)["count"] == 2
+
+    with pytest.raises(FramaFluxError, match="nu există"):
+        learn_model(tmp_path / "missing.mp4", library)
+
+
+@needs_ffmpeg
 def test_analyze_reel_reads_tempo_from_mp4_audio(tmp_path: Path) -> None:
     pytest.importorskip("librosa")
     video = tmp_path / "reel.mp4"

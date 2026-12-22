@@ -114,7 +114,8 @@ keeps the most suitable N clips in shooting/selected order), `--fade-out 1.5`,
 `--lufs -14`, `--width 1080`, `--height 1920` (default 9:16 vertical; use
 `--width 1920 --height 1080` for landscape), `--fps 30`,
 `--order chronological|folder` (default `chronological`), `--name "..."`,
-`--out output/plan.json`, `--config file.json`.
+`--out output/plan.json`, `--config file.json`, `--model <video or folder>`
+(learn it once before planning), `--style <profile|auto>`, `--no-style`.
 `render` options: `-o output/custom.mp4`, `--no-verify`,
 `--subtitles [ASS]` (no value = `output/<slug>_subtitles.ass`; an explicit path
 burns that file; without the flag the render stays clean), `--effects` (apply
@@ -142,6 +143,11 @@ Style from reference Reels (`framaflux style`, then `plan --style`):
   readable subtitle style wins. Because it lives in the project, the style
   travels to another computer or the server with the repo; it holds
   measurements only (no media), so committing it is safe and intended.
+- **Model as an input**: `framaflux plan/auto ... --model "<video or folder>"`,
+  or the Studio field "Video model pentru stil", learns that model before
+  planning (same memory: one learn per content fingerprint) and then plans
+  with it. The Studio stores the model path in the project settings and
+  `style_model` in the project JSON; cloud mode refuses local model paths.
 - **Automatic learning**: before every `plan` (CLI and Studio), FramaFlux scans
   the inbox (`media/model` by default, `FRAMAFLUX_STYLE_INBOX` to change it),
   learns each *new* video once (content fingerprint, so renames and re-adds are
