@@ -28,6 +28,12 @@ PLAN_VERSION = 1
 GOLDEN_RATIO_FRACTION = 0.6180339887498949
 
 
+def aspect_label(width: int, height: int) -> str:
+    """Aspect ratio label derived from the real frame size (e.g. 9:16, 16:9)."""
+    divisor = math.gcd(int(width), int(height)) or 1
+    return f"{int(width) // divisor}:{int(height) // divisor}"
+
+
 def slugify(text: str | None) -> str:
     if not text:
         return "montaj"
@@ -665,7 +671,7 @@ def build_plan(
             "width": width,
             "height": height,
             "fps": fps,
-            "aspect": str(project_cfg.get("aspect", "16:9")),
+            "aspect": aspect_label(width, height),
         },
         "timeline": {
             "target_duration": target,
@@ -705,6 +711,11 @@ def build_plan(
             "audio_rate": int(render_cfg.get("audio_rate", 48000)),
         },
         "effects": copy.deepcopy(cfg.get("effects") or {}),
+        "style": (
+            copy.deepcopy(cfg["style_profile"])
+            if isinstance(cfg.get("style_profile"), dict)
+            else None
+        ),
         "clips": {
             "folder": scan["folder"],
             "count": len(all_clips),

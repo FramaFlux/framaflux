@@ -88,7 +88,7 @@ ca lumină.
 
 ### 4.2. În scope — etape ulterioare
 - Efecte și tranziții: flash pe bătaie, zoom punch-in, shake, titluri.
-- Variantă verticală 9:16 pentru TikTok/Reels.
+- Reframing inteligent pentru vertical 9:16 (formatul și stilul din Reels sunt gata).
 - Descărcare de B-roll/muzică cu yt-dlp (opțional).
 - Integrare MCP cu Premiere, dacă se face upgrade la 2020+.
 - Publicarea ca serviciu online pe `framaflux.ro`: găzduirea, HTTPS și deploy-ul modului `cloud` deja implementat (conturi, upload, coadă de randare).
@@ -275,7 +275,7 @@ ca lumină.
 ## 10. Calitate și testare
 
 - **Teste unitare** pentru planificare: tăieturi pe bătaie, ritm variat ales după muzică (programare dinamică), selecția ferestrelor interesante, ordine cronologică după metadate, durată totală, refolosirea clipurilor din porțiuni diferite.
-- **136 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + conturi/coadă cloud + Studio API) trec în acest moment.
+- **144 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + stil din Reels + conturi/coadă cloud + Studio API) trec în acest moment.
 - **Test de integrare** cu clipuri sintetice (bare de culoare + metronom), fără media cu drepturi.
 - **Verificare automată** a output-ului cu ffprobe: durată, rezoluție, fps, audio, loudness.
 - **`--dry-run`** pentru a vedea planul fără randare.
@@ -327,6 +327,7 @@ framaflux/
 │  ├─ premiere.py
 │  ├─ effects.py        # efecte și titluri pe bătaie: compoziție HyperFrames + randare
 │  ├─ cloud.py          # modul cloud: conturi, sesiuni, coadă de randare
+│  ├─ style.py          # profil de stil din Reels (tăieturi, mișcare, culori, tempo)
 │  ├─ hf_assets/        # GSAP local pentru compozițiile HyperFrames (fără rețea)
 │  ├─ verify.py
 │  └─ studio/
@@ -370,7 +371,7 @@ framaflux/
 | Nume repo | `framaflux` | alt nume ales de tine |
 | Vizibilitate | Public (din 20 dec 2026), GitHub Pages activ | Privat până la lansare |
 | Cont GitHub | Același cont | Alt cont/organizație |
-| Format | 16:9, 1080p | 9:16 vertical |
+| Format | 9:16 vertical, 1080p (implicit din 22 dec 2026) | 16:9 orizontal |
 | Durată | 60 s (55–65) | altă durată |
 | Ritm | Tăieturi alese automat după muzică (accente, schimbări, energie; 2–8 bătăi) | ritm fix la fiecare N bătăi |
 | Ordine clipuri | Cronologică după ora filmării din metadate | ordinea din folder |
@@ -398,6 +399,8 @@ framaflux/
 13. ~~E5 — efecte și titluri cu HyperFrames: `effects.py` (flash, zoom punch-in, titlu animat pe bătaie), `framaflux effects`, `framaflux render --effects`, cardul Studio „Efecte pe bătaie”, API `/api/projects/{id}/effects` + `effects.json`/`effects.html`, GSAP local în pachet, 20 de teste noi pentru efecte + 2 de Studio.~~ ✅ Proiect HyperFrames generat și randat real end-to-end (320×180, 3 s: flash + zoom + titlu, sunetul randării de bază remuxat); ieșirea primește sufixul `_efecte`.
 
 14. ~~E6 (partea de server) — modul cloud: `cloud.py` (conturi cu scrypt, sesiuni hash-uite, coadă de randare FIFO persistentă), autentificare Bearer în Studio, date separate pe cont, interfață de login/înregistrare + afișarea poziției din coadă, 6 teste noi.~~ ✅ Implementat local; publicarea pe `framaflux.ro` (găzduire, HTTPS, deploy) rămâne pasul următor.
+
+15. ~~Stil din Reels + vertical implicit: `style.py` (tăieturi detectate cu FFmpeg, cadre eșantionate, mișcare, flash, paletă, tempo, format), `framaflux style <folder>`, `framaflux plan --style`, format implicit 9:16 1080×1920, 7 teste noi.~~ ✅ Profil măsurabil din 2–3 Reels aplicat planului; randare verticală reală 1080×1920 verificată 9/9.
 
 ---
 

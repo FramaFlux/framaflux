@@ -1085,9 +1085,9 @@ def create_app(
             "effect_beat_modes": list(EFFECT_BEAT_MODES),
             "effect_title_positions": list(TITLE_POSITIONS),
             "formats": [
+                {"id": "9x16-1080", "label": "9:16 · vertical · 1080p", "width": 1080, "height": 1920, "fps": 30},
                 {"id": "16x9-1080", "label": "16:9 · 1080p", "width": 1920, "height": 1080, "fps": 30},
                 {"id": "16x9-720", "label": "16:9 · 720p", "width": 1280, "height": 720, "fps": 30},
-                {"id": "9x16-1080", "label": "9:16 · 1080p", "width": 1080, "height": 1920, "fps": 30},
             ],
             "final": {
                 "models": list(FINAL_MODELS),

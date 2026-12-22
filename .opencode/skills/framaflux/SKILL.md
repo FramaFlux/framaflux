@@ -38,6 +38,8 @@ framaflux scan  "<clip folder>" -o output/scan.json
 framaflux beats "<music file>" -o output/beats.json
 framaflux plan  "<clip folder>" --music "<music>"  # scan + beats + EDL JSON
 framaflux report output/<slug>_plan.json            # Markdown plan report (review before render)
+framaflux style "<reels folder>" -o output/stil.json  # measurable style profile from 2-3 Reels
+framaflux plan  "<clip folder>" --music "<music>" --style output/stil.json  # apply the style
 framaflux fonts [--search X] [--all] [--refresh]    # installed fonts + Romanian diacritics coverage
 framaflux transcribe "<video or audio>"            # local Whisper draft: *_transcriere.txt + .ass/.srt/.json
 framaflux final "<final video>" --text-file text.txt  # align corrected text to speech + burn *_subtitrari.mp4 (source untouched)
@@ -67,7 +69,7 @@ Chat commands (`.opencode/commands/`) run these from natural language:
   `<label>_subtitrari.mp4` (source untouched).
 - `/efecte [plan.json] [opțiuni]` — beat-synced effects and titles with
   HyperFrames (flash, punch-in zoom, animated title); shows the generated
-  project and renders optionally.
+  project and renders optionally. (Style extraction is CLI: `framaflux style`.)
 - `/premiere [plan.json]` — export the Premiere FCP7 XML timeline.
 - `/verifica [video.mp4] [plan.json]` — verify a rendered MP4.
 
@@ -101,13 +103,30 @@ The Studio UI has two workflows: "Montaj pe ritm" (legacy plan flow) and
 `--every N` (fixed-mode spacing, default 2; passing it alone switches to
 `fixed`), `--clips N` (target number of clips, default 0 = all/automatic;
 keeps the most suitable N clips in shooting/selected order), `--fade-out 1.5`,
-`--lufs -14`, `--width 1920`, `--height 1080`, `--fps 30`,
+`--lufs -14`, `--width 1080`, `--height 1920` (default 9:16 vertical; use
+`--width 1920 --height 1080` for landscape), `--fps 30`,
 `--order chronological|folder` (default `chronological`), `--name "..."`,
 `--out output/plan.json`, `--config file.json`.
 `render` options: `-o output/custom.mp4`, `--no-verify`,
 `--subtitles [ASS]` (no value = `output/<slug>_subtitles.ass`; an explicit path
 burns that file; without the flag the render stays clean), `--effects` (apply
 the plan's HyperFrames effects; the default output name gains `_efecte`).
+
+Style from reference Reels (`framaflux style`, then `plan --style`):
+
+- It measures, it does not guess taste: FFmpeg scene detection for the cuts,
+  small RGB frames at 6 fps for motion/brightness/palette/flash spikes, ffprobe
+  for format/duration, and librosa (optional, `--no-beats` skips it) for BPM.
+- The profile JSON holds `aspect`, `width`/`height`, `duration_seconds`,
+  `bpm`/`beat_seconds`, `shots` (median/cuts_per_second/fast_ratio), `motion`,
+  `brightness`, `flash_rate`, `palette`, compact `references` and honest
+  `notes` (no OCR: caption style is not learned).
+- `apply_style_to_config` (used by `plan --style`) sets the vertical format,
+  cut pacing bounds (`min/max_clip_seconds` around the median shot), beats
+  between cuts and beat effects (flash only when references flash, zoom scale
+  from motion, title duration from the median shot). Explicit CLI flags still
+  win because the style is applied before them.
+- Plans store the applied profile under `plan["style"]` for reproducibility.
 
 Premiere export (E2):
 
@@ -347,7 +366,7 @@ Cloud mode (E6) — `framaflux studio --mode cloud` (or `FRAMAFLUX_STUDIO_MODE=c
    accepts the folder path plus an optional music path: empty selects the
    single audio file in the folder; a bare filename or Unicode-normalized
    name also resolves (diacritics/case insensitive).
-5. `render` — one FFmpeg pass: per-segment `-ss` + `fps` + scale/crop fill 16:9
+5. `render` — one FFmpeg pass: per-segment `-ss` + `fps` + scale/crop fill the plan's frame (9:16 by default)
    + `trim=end_frame` (exact frame counts) → `concat` → libx264 CRF 18 →
    AAC 48 kHz stereo. Audio: trim to duration, fade-out, two-pass `loudnorm`
    (I=-14, TP=-1.5, LRA=11), then an audio-only LUFS conformity loop if the
@@ -380,7 +399,7 @@ Cloud mode (E6) — `framaflux studio --mode cloud` (or `FRAMAFLUX_STUDIO_MODE=c
 
 | Setting | Default |
 |---|---|
-| Aspect / resolution | 16:9, 1920×1080, 30 fps |
+| Aspect / resolution | 9:16 vertical, 1080×1920, 30 fps (pass `--width 1920 --height 1080` for 16:9) |
 | Target duration | 60 s (accept 55–65 s) |
 | Cut rhythm | `music`: automatic music-driven cuts, ~2–8 beats (fallback `fixed` every 2 beats) |
 | Clip order | `chronological` by recording timestamp; fallback folder order |

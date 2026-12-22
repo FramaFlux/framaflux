@@ -12,9 +12,9 @@ from .errors import FramaFluxError
 DEFAULT_CONFIG: dict[str, Any] = {
     "project": {
         "name": None,
-        "aspect": "16:9",
-        "width": 1920,
-        "height": 1080,
+        "aspect": "9:16",
+        "width": 1080,
+        "height": 1920,
         "fps": 30,
     },
     "timeline": {

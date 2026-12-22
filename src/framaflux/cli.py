@@ -50,6 +50,14 @@ from .render import (
 )
 from .report import export_report
 from .scan import print_scan, scan_folder, write_json
+from .style import (
+    analyze_reels,
+    apply_style_to_config,
+    describe_style,
+    load_style,
+    print_style,
+    save_style,
+)
 from .subtitles import DEFAULT_STYLE, build_subtitles, describe_subtitles
 from .transcribe import DEFAULT_LANGUAGE, DEFAULT_MODEL, LANGUAGES, MODELS
 from .verify import print_verification, save_report, verify_video
@@ -255,8 +263,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_plan.add_argument("--fade-out", type=float, help="Fade-out audio în secunde (implicit 1.5).")
     p_plan.add_argument("--lufs", type=float, help="Ținta de volum LUFS (implicit -14).")
-    p_plan.add_argument("--width", type=int, help="Lățime (implicit 1920).")
-    p_plan.add_argument("--height", type=int, help="Înălțime (implicit 1080).")
+    p_plan.add_argument("--width", type=int, help="Lățime (implicit 1080, vertical 9:16).")
+    p_plan.add_argument("--height", type=int, help="Înălțime (implicit 1920, vertical 9:16).")
     p_plan.add_argument("--fps", type=int, help="Cadre pe secundă (implicit 30).")
     p_plan.add_argument(
         "--order",
@@ -264,6 +272,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ordinea clipurilor: chronological după data filmării (implicit) sau folder.",
     )
     p_plan.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
+    p_plan.add_argument(
+        "--style",
+        help="Profilul de stil JSON extras din Reels (`framaflux style`), aplicat planului.",
+    )
+
+    p_style = _sub(
+        commands,
+        "style",
+        "Extrage un profil de stil din 2–3 Reels de referință (ritm, cadre, mișcare, culori).",
+    )
+    p_style.add_argument("folder", help="Folderul cu Reels (MP4) de referință.")
+    p_style.add_argument(
+        "-o",
+        "--out",
+        help="Fișierul JSON de stil (implicit output/<folder>_stil.json).",
+    )
+    p_style.add_argument("--json", action="store_true", help="Afișează profilul JSON brut.")
+    p_style.add_argument(
+        "--no-beats", action="store_true", help="Nu analiza tempo-ul audio (mai rapid)."
+    )
 
     p_render = _sub(commands, "render", "Randează un plan JSON în MP4 (FFmpeg).")
     p_render.add_argument("plan", help="Fișierul plan JSON generat de `framaflux plan`.")
@@ -744,6 +772,13 @@ def _cmd_beats(args: argparse.Namespace) -> int:
 def _cmd_plan(args: argparse.Namespace) -> int:
     brand.emit(brand.banner())
     cfg = load_config(args.config)
+    style_profile: dict[str, Any] | None = None
+    if getattr(args, "style", None):
+        style_profile = load_style(args.style)
+        cfg = apply_style_to_config(cfg, style_profile)
+        brand.emit(
+            "  " + brand.muted("› Stil aplicat din Reels: ") + brand.cream(describe_style(style_profile))
+        )
     if args.target is not None:
         cfg["timeline"]["target_duration"] = args.target
     if args.cut_mode is not None:
@@ -798,6 +833,35 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         "  "
         + brand.muted("Următorul pas: ")
         + brand.gold(f'framaflux render "{saved}"')
+    )
+    brand.emit()
+    return 0
+
+
+def _cmd_style(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    brand.emit(
+        "  "
+        + brand.muted("› Măsor Reels-urile de referință din ")
+        + brand.cream(str(args.folder))
+        + brand.muted(" · tăieturi, cadre, mișcare, culori" + ("" if args.no_beats else ", tempo") + " ...")
+    )
+    profile = analyze_reels(args.folder, with_beats=not args.no_beats)
+    out_path = (
+        Path(args.out)
+        if args.out
+        else Path("output") / f"{Path(args.folder).resolve().name}_stil.json"
+    )
+    saved = save_style(profile, out_path)
+    if args.json:
+        print(json.dumps(profile, ensure_ascii=False, indent=2))
+    else:
+        print_style(profile)
+    brand.emit("  " + brand.gold("✓") + " " + brand.cream(f"Profil de stil salvat: {saved}"))
+    brand.emit(
+        "  "
+        + brand.muted("Următorul pas: ")
+        + brand.gold(f'framaflux plan "<folder clipuri>" --music "<piesa>" --style "{saved}"')
     )
     brand.emit()
     return 0
@@ -1483,6 +1547,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "plan":
             return _cmd_plan(args)
+
+        if args.command == "style":
+            return _cmd_style(args)
 
         if args.command == "render":
             return _cmd_render(args)
