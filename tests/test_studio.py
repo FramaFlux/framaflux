@@ -495,19 +495,31 @@ def test_upload_preserves_unicode_music_name_and_deduplicates_clip_names(
     assert sorted(p.name for p in upload_dir.iterdir()) == ["clip1-2.mp4", "clip1.mp4"]
 
 
-def test_cloud_mode_blocks_local_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cloud_mode_requires_login_and_blocks_local_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(studio_server, "scan_folder", _fake_scan)
     monkeypatch.setattr(studio_server, "analyze_beats", _fake_beats)
     folder, music = _make_sources(tmp_path)
     app = studio_server.create_app(data_dir=tmp_path / "cloud", mode="cloud")
     with TestClient(app) as cloud:
-        assert cloud.get("/api/health").json()["mode"] == "cloud"
-        response = cloud.post(
-            "/api/projects/local",
-            json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+        health = cloud.get("/api/health").json()
+        assert health["mode"] == "cloud"
+        assert health["auth_required"] is True
+        payload = {"folder": str(folder), "music": str(music), "settings": SETTINGS}
+        assert cloud.post("/api/projects/local", json=payload).status_code == 401
+        assert cloud.get("/api/projects").status_code == 401
+
+        registered = cloud.post(
+            "/api/auth/register",
+            json={"email": "ana@example.com", "password": "parola-lunga", "name": "Ana"},
         )
+        assert registered.status_code == 200, registered.text
+        headers = {"Authorization": f"Bearer {registered.json()['token']}"}
+        response = cloud.post("/api/projects/local", json=payload, headers=headers)
         assert response.status_code == 403
         assert "cloud" in response.json()["detail"].lower()
+        assert cloud.get("/api/projects", headers=headers).status_code == 200
 
 
 def test_render_interrupted_by_restart_is_marked_error(tmp_path: Path) -> None:

@@ -15,6 +15,7 @@ următoarei etape, nu în mijlocul unei randări.
 - [ ] Integrare MCP cu Premiere 2025+.
 - [ ] Descărcare B-roll/muzică cu yt-dlp.
 - [ ] Publicare pe YouTube/TikTok/Reels (opțional, cu confirmare).
+- [ ] Publicarea modului cloud pe framaflux.ro (găzduire, HTTPS, backup, limite de cont).
 
 ## Tehnic
 - [ ] Cache pentru analiza audio și metadata clipurilor.

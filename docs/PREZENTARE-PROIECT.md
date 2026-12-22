@@ -3,7 +3,7 @@
 **Document:** v0.3 — plan aprobat, în execuție  
 **Data:** 19 decembrie 2026  
 **Autor:** echipa de proiect (utilizator + OpenCode)  
-**Status:** E0 finalizat · E1 implementat, randat pe material real și verificat (9/9) · E2 finalizat (export FCP7 XML din CLI și Studio, import confirmat în Premiere Pro 2019 inclusiv sunetul clipurilor pe A2, pe mute) · E3 finalizat (skill OpenCode + comenzi din chat + raport de plan Markdown) · E4 finalizat (subtitrări karaoke cu Whisper, fonturi verificate pentru diacritice, ASS/SRT + burn-in în CLI și Studio; flux „video final” după Premiere cu draft editabil, text corectat aliniat pe voce și MP4 nou, sursă neatinsă) · E5 finalizat (efecte și titluri pe bătaie cu HyperFrames: flash, zoom punch-in, titlu animat, compoziție editabilă, proiect HyperFrames rulat real end-to-end) · FramaFlux Studio local funcțional · repo public + GitHub Pages activ (20 dec 2026) · urmează E6 (cloud `framaflux.ro`)  
+**Status:** E0 finalizat · E1 implementat, randat pe material real și verificat (9/9) · E2 finalizat (export FCP7 XML din CLI și Studio, import confirmat în Premiere Pro 2019 inclusiv sunetul clipurilor pe A2, pe mute) · E3 finalizat (skill OpenCode + comenzi din chat + raport de plan Markdown) · E4 finalizat (subtitrări karaoke cu Whisper, fonturi verificate pentru diacritice, ASS/SRT + burn-in în CLI și Studio; flux „video final” după Premiere cu draft editabil, text corectat aliniat pe voce și MP4 nou, sursă neatinsă) · E5 finalizat (efecte și titluri pe bătaie cu HyperFrames: flash, zoom punch-in, titlu animat, compoziție editabilă, proiect HyperFrames rulat real end-to-end) · E6 implementat local (conturi, izolare pe cont, coadă de randare în modul `cloud`; publicarea pe `framaflux.ro` rămâne de făcut) · FramaFlux Studio local funcțional · repo public + GitHub Pages activ (20 dec 2026)  
 **Repo:** <https://github.com/FramaFlux/framaflux> (public) · **Site:** <https://framaflux.github.io/framaflux/> (GitHub Pages)
 
 > **Black is the stage. Gold is the light.**  
@@ -78,11 +78,11 @@ ca lumină.
 - Analiza fiecărui clip pentru fereastra cea mai interesantă, ferită de început și final.
 - Așezarea clipurilor în ordine cronologică după ora filmării (fallback: ordinea din folder).
 - Generarea unui plan de montaj editabil (fișier JSON).
-- Randarea montajului cu tăieturi pe ritm, fără efecte.
+- Randarea montajului cu tăieturi pe ritm; efecte opționale pe bătaie (flash, zoom, titlu) cu HyperFrames.
 - Adăugarea coloanei sonore, fade-out și normalizare de volum.
 - Interfață web locală **FramaFlux Studio** (surse → plan → randare → verificare în browser).
 - Export opțional de timeline pentru Premiere Pro 2019.
-- Un skill OpenCode cu 6 comenzi din chat (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/premiere`, `/verifica`) și raportul planului în Markdown, arătat înainte de randare.
+- Un skill OpenCode cu 7 comenzi din chat (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`) și raportul planului în Markdown, arătat înainte de randare.
 - Subtitrări karaoke locale: transcriere Whisper cu timp pe fiecare cuvânt, catalog de fonturi verificat pentru diacriticele românești (`ă â î ș ț`), culoare de bază + culoare separată pentru cuvântul rostit (3 moduri de evidențiere), ASS/SRT/JSON și burn-in direct în MP4.
 - Flux „video final” după Premiere: montajul curat se editează în Premiere Pro 2019, apoi FramaFlux transcrie local un draft `.txt` editabil (opțional), aliniază textul corectat de utilizator pe voce cuvânt cu cuvânt și arde subtitrările într-un MP4 nou (`<nume> final_subtitrari.mp4`), fără a modifica videoul sursă. Pașii sunt opționali; transcriitorul local (`framaflux transcribe`) poate fi folosit și separat, pe orice video/audio.
 
@@ -91,7 +91,7 @@ ca lumină.
 - Variantă verticală 9:16 pentru TikTok/Reels.
 - Descărcare de B-roll/muzică cu yt-dlp (opțional).
 - Integrare MCP cu Premiere, dacă se face upgrade la 2020+.
-- Publicarea ca serviciu online pe `framaflux.ro`: conturi, upload, randare pe server, folosind același frontend + API în modul `cloud`.
+- Publicarea ca serviciu online pe `framaflux.ro`: găzduirea, HTTPS și deploy-ul modului `cloud` deja implementat (conturi, upload, coadă de randare).
 
 ### 4.3. În afara scope-ului (deocamdată)
 - Generare de video AI (text-to-video, avatare).
@@ -123,9 +123,10 @@ ca lumină.
 5. **Raport** — planul devine un raport Markdown lizibil (tabelul tăieturilor cu motiv/saliență/bătaie, histograma ritmului, ordinea clipurilor, avertismente, pașii următori).
 6. **Aprobare** — planul și raportul pot fi citite și modificate înainte de randare.
 7. **Subtitrări** — pe fluxul „video final”, Whisper transcrie local un draft `.txt` editabil (opțional, `framaflux transcribe` sau pasul Studio „Text & voce”); utilizatorul corectează textul sau lipește textul exact, iar FramaFlux aliniază cuvintele pe vorbirea din video și arde subtitrările karaoke (font ales din catalogul verificat pentru diacritice, culoare de bază + culoare de evidențiere pentru cuvântul rostit) într-un MP4 nou, cu sursa neatinsă. Pe fluxul vechi pe plan, `framaflux subtitles` transcrie vorbirea clipurilor sau a piesei, scrie ASS/SRT/JSON, iar `render --subtitles` arde ASS-ul.
-8. **Render** — FFmpeg taie, concatenă, montează audio, normalizează și, cu `--subtitles`, arde subtitrările în imagine.
+8. **Render** — FFmpeg taie, concatenă, montează audio, normalizează și, cu `--subtitles`, arde subtitrările în imagine; cu `--effects`, HyperFrames adaugă flash, zoom și titlul pe bătaie, apoi sunetul randării de bază este remuxat.
 9. **Verify** — verificăm durata, rezoluția, audio și alinierea tăieturilor pe ritm.
 10. **Export** — opțional, timeline XML pentru Premiere.
+11. **Cloud (opțional)** — în modul `cloud`, fiecare cerere aparține unui cont, datele stau separate pe cont, iar randările trec printr-o coadă persistentă.
 
 ---
 
@@ -145,18 +146,21 @@ ca lumină.
 | Efecte | Overlay-uri și animații | HyperFrames | HTML → MP4, potrivit pentru agenți |
 | Export NLE | Timeline Premiere/DaVinci | FCP7 XML (xmeml) | Compatibil cu Premiere 2019 |
 | Studio local | Interfață web + API REST | FastAPI + frontend static | Aceeași interfață merge local acum și pe `framaflux.ro` mai târziu |
-| Chat | Comenzi în limbaj natural (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/premiere`, `/verifica`) | OpenCode skill + comenzi | Flux controlat, alternativă la Studio |
+| Chat | Comenzi în limbaj natural (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`) | OpenCode skill + comenzi | Flux controlat, alternativă la Studio |
+| Cloud | Conturi, sesiuni, izolare pe cont, coadă de randare | FastAPI + `cloud.py` (scrypt, JSON sub lock) | Fără bază de date în MVP; migrabil la serviciu multi-utilizator |
 
 ### 6.2. Principii de design
 - **Local-first:** fără upload, fără chei API pentru MVP; în modul `local` clipurile nu pleacă de pe calculator.
-- **Pregătit pentru cloud:** frontendul static și API-ul REST sunt separate; modul `cloud` acceptă doar upload și blochează căile locale.
+- **Pregătit pentru cloud:** frontendul static și API-ul REST sunt separate; modul `cloud` acceptă doar upload, blochează căile locale, cere autentificare, izolează datele pe cont și randează printr-o coadă persistentă.
 - **Determinist:** planul JSON este sursa de adevăr; aceleași inputuri produc același rezultat.
 
 ### 6.3. API-ul Studio (v1)
 
 | Metodă | Rută | Rol |
 |---|---|---|
-| `GET` | `/api/health` | Stare, versiune, mod (`local`/`cloud`), FFmpeg disponibil |
+| `GET` | `/api/health` | Stare, versiune, mod (`local`/`cloud`), dacă cere autentificare, FFmpeg disponibil |
+| `POST` | `/api/auth/register` `login` · `GET /api/auth/me` · `POST /api/auth/logout` | Conturi și sesiuni (doar modul `cloud`; token Bearer) |
+| `GET` | `/api/queue` | Coada de randare a contului curent (poziție, stare) |
 | `GET` | `/api/defaults` | Default-uri, formate predefinite, extensii acceptate |
 | `POST` | `/api/uploads` | Încarcă mai multe clipuri + piesa (multipart) |
 | `POST` | `/api/projects/local` | Creează proiect din folder local (doar modul `local`) |
@@ -180,7 +184,8 @@ ca lumină.
 | `POST` | `/api/projects/{id}/subtitles` | Pornește transcrierea + generarea ASS/SRT/JSON (job în fundal) |
 | `GET` | `/api/projects/{id}/subtitles.ass` `.srt` `.json` | Descarcă subtitrările / metadatele |
 | `POST` | `/api/projects/{id}/replan` | Regenerează planul cu alte setări (invalidează subtitrările) |
-| `POST` | `/api/projects/{id}/render` | Pornește randarea + verificarea; `burn_subtitles` (implicit `true` dacă există subtitrări) arde ASS-ul |
+| `POST` | `/api/projects/{id}/render` | Pornește randarea + verificarea (în `cloud`: intră în coadă); `burn_subtitles` (implicit `true` dacă există subtitrări) arde ASS-ul; `effects` aplică efectele HyperFrames |
+| `POST` | `/api/projects/{id}/effects` · `GET …/effects.json\|.html` | Generează proiectul HyperFrames și descarcă-le fișierele |
 | `GET` | `/api/projects/{id}/video` | Stream MP4 pentru player |
 | `GET` | `/api/projects/{id}/download` | Descarcă MP4 cu nume prietenos |
 | `GET` | `/api/projects/{id}/verify` | Raportul de verificare JSON |
@@ -229,7 +234,7 @@ ca lumină.
 | **E3. Chat** ✅ | Skill OpenCode + 6 comenzi (`.opencode/commands/`) + raport de plan Markdown (`framaflux report`, buton Studio „Raport plan”) | Demo end-to-end din chat: plan → raport → aprobare → randare + verificare | 0,5 sesiune |
 | **E4. Subtitrări** ✅ | Whisper cu timp pe cuvânt + catalog fonturi cu diacritice + ASS karaoke/SRT/JSON + burn-in (`framaflux transcribe`, `framaflux subtitles`, `framaflux final`, `framaflux burn`, `framaflux fonts`, `framaflux render --subtitles`, card Studio „Subtitrări după voce” + fluxul Studio „Video final” cu 3 pași opționali + API) | Transcriere locală cu fallback CPU și model implicit `medium`; font ales de utilizator verificat pentru `ă â î ș ț`; culoare de bază + culoare separată pentru cuvântul rostit (3 moduri: karaoke clasic, umplere lină, doar cuvântul activ); ASS ars corect în MP4; pe materialul real „Colindători SC 96”: 2 captions în 2/40 segmente cu vorbire, randare cu subtitrări verificată; pe fluxul „video final”: draft `.txt` editabil, text corectat aliniat 9/9 cuvinte pe voce și MP4 nou `… final_subtitrari.mp4` cu sursa identică bit-cu-bit (probat pe clip audio-video sintetic; videoul real `colindatori-sc-96 final` nu era disponibil local) | 1 sesiune |
 | **E5. Efecte** ✅ | 3 efecte parametrizabile cu HyperFrames | Flash, zoom, titlu — aplicabile pe bătaie (grid-ul planului, cap pe număr, titlu ancorat pe bătaie) | 1–2 sesiuni |
-| **E6. Cloud framaflux.ro** | Conturi, upload, coadă de randare pe server, același frontend + API în mod `cloud` | Site public multi-utilizator | După E2–E5 |
+| **E6. Cloud framaflux.ro** ✅ (local) | Conturi, upload, coadă de randare pe server, același frontend + API în mod `cloud` | Conturi + sesiuni, izolare pe cont, coadă FIFO persistentă — implementate și testate; publicarea pe domeniu rămâne de făcut | După E2–E5 |
 | **E7. Opțional** | Vertical 9:16, yt-dlp, MCP Premiere | Funcțional, documentat | După E5 |
 
 > Estimările sunt orientative și depind de calitatea clipurilor, de piesa aleasă și de numărul de ajustări.
@@ -270,7 +275,7 @@ ca lumină.
 ## 10. Calitate și testare
 
 - **Teste unitare** pentru planificare: tăieturi pe bătaie, ritm variat ales după muzică (programare dinamică), selecția ferestrelor interesante, ordine cronologică după metadate, durată totală, refolosirea clipurilor din porțiuni diferite.
-- **130 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + Studio API) trec în acest moment.
+- **136 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + conturi/coadă cloud + Studio API) trec în acest moment.
 - **Test de integrare** cu clipuri sintetice (bare de culoare + metronom), fără media cu drepturi.
 - **Verificare automată** a output-ului cu ffprobe: durată, rezoluție, fps, audio, loudness.
 - **`--dry-run`** pentru a vedea planul fără randare.
@@ -321,6 +326,7 @@ framaflux/
 │  ├─ render.py
 │  ├─ premiere.py
 │  ├─ effects.py        # efecte și titluri pe bătaie: compoziție HyperFrames + randare
+│  ├─ cloud.py          # modul cloud: conturi, sesiuni, coadă de randare
 │  ├─ hf_assets/        # GSAP local pentru compozițiile HyperFrames (fără rețea)
 │  ├─ verify.py
 │  └─ studio/
@@ -390,6 +396,8 @@ framaflux/
 12. ~~E4 revizuit — flux „video final” după Premiere + transcriitor local standalone: `framaflux transcribe`, `framaflux final`, `framaflux burn`, `final.py` (draft `.txt`, alinierea textului corectat pe vorbire, nume derivate `<nume> final_subtitrari.*`, sursă neatinsă), Studio cu două moduri („Montaj pe ritm” și „Video final”, 3 pași opționali, text editabil nesalvat, descărcări, job-uri în fundal), API `/api/final/*`, model implicit `medium`, 22 teste noi.~~ ✅ 103 teste trec; probă reală pe clip audio-video sintetic: draft `small` → text corectat aliniat 9/9 → `colindatori-sc-96 final_subtitrari.mp4`, sursă identică bit-cu-bit; pe videoul real `colindatori-sc-96 final` (care nu era disponibil local) fluxul se rulează direct din Studio sau CLI.
 
 13. ~~E5 — efecte și titluri cu HyperFrames: `effects.py` (flash, zoom punch-in, titlu animat pe bătaie), `framaflux effects`, `framaflux render --effects`, cardul Studio „Efecte pe bătaie”, API `/api/projects/{id}/effects` + `effects.json`/`effects.html`, GSAP local în pachet, 20 de teste noi pentru efecte + 2 de Studio.~~ ✅ Proiect HyperFrames generat și randat real end-to-end (320×180, 3 s: flash + zoom + titlu, sunetul randării de bază remuxat); ieșirea primește sufixul `_efecte`.
+
+14. ~~E6 (partea de server) — modul cloud: `cloud.py` (conturi cu scrypt, sesiuni hash-uite, coadă de randare FIFO persistentă), autentificare Bearer în Studio, date separate pe cont, interfață de login/înregistrare + afișarea poziției din coadă, 6 teste noi.~~ ✅ Implementat local; publicarea pe `framaflux.ro` (găzduire, HTTPS, deploy) rămâne pasul următor.
 
 ---
 

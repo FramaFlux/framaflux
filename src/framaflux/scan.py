@@ -286,10 +286,18 @@ def scan_folder(folder: str | Path, analyze_highlights: bool = True) -> dict[str
 
 
 def write_json(path: str | Path, payload: Any) -> Path:
-    """Write UTF-8 JSON with a trailing newline."""
+    """Write UTF-8 JSON with a trailing newline.
+
+    The file is written next to its target and then atomically replaced, so a
+    concurrent reader (the Studio polls project state while jobs update it)
+    never sees a half-written document.
+    """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    temp = target.with_name(target.name + ".tmp")
+    temp.write_text(text, encoding="utf-8")
+    temp.replace(target)
     return target
 
 

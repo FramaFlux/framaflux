@@ -10,6 +10,7 @@ without changing the interface.
 
 from __future__ import annotations
 
+import contextvars
 import importlib.util
 import json
 import os
@@ -24,14 +25,15 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..beats import analyze_beats
+from ..cloud import CloudAccounts, CloudError, RenderQueue
 from ..config import DEFAULT_CONFIG, load_config
 from ..effects import (
     DEFAULT_EFFECTS,
@@ -71,9 +73,11 @@ MAX_UPLOAD_MB = int(os.environ.get("FRAMAFLUX_MAX_UPLOAD_MB", "4096"))
 STATIC_DIR = Path(__file__).parent / "static"
 
 STATUS_READY = "ready"
+STATUS_QUEUED = "queued"
 STATUS_RENDERING = "rendering"
 STATUS_DONE = "done"
 STATUS_ERROR = "error"
+BUSY_STATUSES = (STATUS_QUEUED, STATUS_RENDERING)
 SUBTITLE_PREVIEW_CUES = 60
 FINAL_PREVIEW_CUES = 60
 FINAL_MODELS = MODELS
@@ -81,6 +85,11 @@ FINAL_STYLE_DEFAULT_MODEL = DEFAULT_TRANSCRIBE_MODEL
 RENDER_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower")
 SUBTITLE_SUFFIX = {"ass": ".ass", "srt": ".srt", "json": ".json"}
 DRAFT_SUFFIX = {"txt": ".txt", "ass": ".ass", "srt": ".srt", "json": ".json"}
+
+
+_CURRENT_USER: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "framaflux_current_user", default=None
+)
 
 
 def _now() -> str:
@@ -178,6 +187,58 @@ def _safe_filename(name: str | None) -> str:
     base = Path(name or "file").name
     base = re.sub(r"[\x00-\x1f<>:\"/\\|?*]+", "_", base).strip(" .")
     return base or "file"
+
+
+class _StoreRegistry:
+    """Per-account project/upload storage in cloud mode, one root in local mode."""
+
+    def __init__(self, root: Path, *, cloud: bool) -> None:
+        self.root = root
+        self.cloud = cloud
+        self._items: dict[str, tuple[ProjectStore, FinalStore]] = {}
+        self._lock = threading.Lock()
+
+    def for_user(self, user_id: str | None) -> tuple[ProjectStore, FinalStore]:
+        if self.cloud and not user_id:
+            raise HTTPException(status_code=401, detail="Autentificare necesară.")
+        key = user_id if self.cloud and user_id else "local"
+        with self._lock:
+            item = self._items.get(key)
+            if item is None:
+                data_root = (
+                    self.root / "cloud" / "users" / key / "data"
+                    if self.cloud and user_id
+                    else self.root
+                )
+                item = (ProjectStore(data_root), FinalStore(data_root))
+                self._items[key] = item
+            return item
+
+    def known_user_roots(self) -> list[Path]:
+        if not self.cloud:
+            return [self.root]
+        users = self.root / "cloud" / "users"
+        return sorted(path / "data" for path in users.glob("*") if path.is_dir())
+
+    def recover_all(self) -> None:
+        for data_root in self.known_user_roots():
+            ProjectStore(data_root).recover_stale()
+            FinalStore(data_root).recover_stale()
+
+
+class _StoreProxy:
+    """Delegates to the store of the account in the current request context."""
+
+    def __init__(self, registry: _StoreRegistry, index: int) -> None:
+        self._registry = registry
+        self._index = index
+
+    def _target(self) -> ProjectStore | FinalStore:
+        user = _CURRENT_USER.get()
+        return self._registry.for_user(user.get("id") if user else None)[self._index]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target(), name)
 
 
 def _unique_path(folder: Path, filename: str) -> Path:
@@ -279,6 +340,17 @@ class FinalRenderRequest(BaseModel):
     ] = "medium"
 
 
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+    name: str | None = Field(default=None, max_length=80)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
 class ProjectStore:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -363,7 +435,7 @@ class ProjectStore:
                 project = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if project.get("status") == STATUS_RENDERING:
+            if project.get("status") in BUSY_STATUSES:
                 project["status"] = STATUS_ERROR
                 project["error"] = "Randarea a fost întreruptă de repornirea motorului."
                 project["progress"] = None
@@ -906,13 +978,14 @@ def create_app(
     mode: Literal["local", "cloud"] | None = None,
 ) -> FastAPI:
     root = Path(data_dir or os.environ.get("FRAMAFLUX_STUDIO_DATA", "studio_data")).resolve()
-    store = ProjectStore(root)
-    store.recover_stale()
-    final_store = FinalStore(root)
-    final_store.recover_stale()
     studio_mode = mode or os.environ.get("FRAMAFLUX_STUDIO_MODE", "local")
     if studio_mode not in ("local", "cloud"):
         studio_mode = "local"
+    cloud_accounts = CloudAccounts(root / "cloud") if studio_mode == "cloud" else None
+    registry = _StoreRegistry(root, cloud=studio_mode == "cloud")
+    registry.recover_all()
+    store: Any = _StoreProxy(registry, 0)
+    final_store: Any = _StoreProxy(registry, 1)
 
     app = FastAPI(
         title="FramaFlux Studio",
@@ -922,6 +995,9 @@ def create_app(
     app.state.store = store
     app.state.final_store = final_store
     app.state.mode = studio_mode
+    app.state.registry = registry
+    app.state.cloud = cloud_accounts
+    cloud_queue: RenderQueue | None = None
 
     app.add_middleware(
         CORSMiddleware,
@@ -931,12 +1007,65 @@ def create_app(
         allow_credentials=False,
     )
 
+    def _bearer(header: str | None) -> str | None:
+        if not header:
+            return None
+        scheme, _, token = header.partition(" ")
+        if scheme.casefold() != "bearer" or not token.strip():
+            return None
+        return token.strip()
+
+    def _current_user() -> dict[str, Any] | None:
+        return _CURRENT_USER.get()
+
+    def _current_user_id() -> str | None:
+        user = _CURRENT_USER.get()
+        return str(user["id"]) if user else None
+
+    def _start_job(target: Any, *args: Any) -> threading.Thread:
+        """Run a background job with the request context (account) copied."""
+        context = contextvars.copy_context()
+        thread = threading.Thread(target=context.run, args=(target, *args), daemon=True)
+        thread.start()
+        return thread
+
+    @app.middleware("http")
+    async def cloud_auth(request: Any, call_next: Any) -> Any:
+        if studio_mode != "cloud" or cloud_accounts is None:
+            return await call_next(request)
+        path = request.url.path
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        token = _bearer(request.headers.get("authorization"))
+        if not token and request.method in ("GET", "HEAD"):
+            # Media and download links (video player, <a download>) cannot send
+            # headers; a query token is accepted for reads only.
+            token = request.query_params.get("token") or None
+        user = cloud_accounts.user_for_token(token) if token else None
+        public = (
+            not path.startswith("/api")
+            or path == "/api/health"
+            or path.startswith("/api/auth/")
+        )
+        if not public and user is None:
+            return JSONResponse(
+                {"detail": "Autentificare necesară. Intră în cont."},
+                status_code=401,
+                headers={"Access-Control-Allow-Origin": "*"},
+            )
+        reset = _CURRENT_USER.set(user)
+        try:
+            return await call_next(request)
+        finally:
+            _CURRENT_USER.reset(reset)
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "version": __version__,
             "mode": studio_mode,
+            "auth_required": studio_mode == "cloud",
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
             "hyperframes": hyperframes_available(),
@@ -998,6 +1127,55 @@ def create_app(
             "sample": "Știu că în țară e Crăciun",
             "style": DEFAULT_SUBTITLE_STYLE,
         }
+
+    # ── Accounts (cloud mode; local mode needs no login) ──────────────────
+
+    @app.post("/api/auth/register")
+    def register(payload: RegisterRequest) -> dict[str, Any]:
+        if cloud_accounts is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Conturile sunt disponibile doar în modul cloud (`framaflux studio --mode cloud`).",
+            )
+        try:
+            user, token = cloud_accounts.register(payload.email, payload.password, payload.name)
+        except CloudError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        return {"user": user, "token": token, "mode": "cloud"}
+
+    @app.post("/api/auth/login")
+    def login(payload: LoginRequest) -> dict[str, Any]:
+        if cloud_accounts is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Conturile sunt disponibile doar în modul cloud (`framaflux studio --mode cloud`).",
+            )
+        try:
+            user, token = cloud_accounts.login(payload.email, payload.password)
+        except CloudError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        return {"user": user, "token": token, "mode": "cloud"}
+
+    @app.get("/api/auth/me")
+    def me() -> dict[str, Any]:
+        return {
+            "user": _current_user(),
+            "mode": studio_mode,
+            "auth_required": studio_mode == "cloud",
+        }
+
+    @app.post("/api/auth/logout")
+    def logout(request: Request) -> dict[str, Any]:
+        if cloud_accounts is not None:
+            cloud_accounts.revoke(_bearer(request.headers.get("authorization")))
+        return {"ok": True}
+
+    @app.get("/api/queue")
+    def render_queue_state() -> dict[str, Any]:
+        user_id = _current_user_id()
+        if cloud_queue is None or user_id is None:
+            return {"jobs": []}
+        return {"jobs": cloud_queue.jobs_for(user_id)}
 
     @app.get("/api/projects")
     def list_projects() -> dict[str, Any]:
@@ -1149,7 +1327,7 @@ def create_app(
     @app.post("/api/projects/{project_id}/replan")
     def replan(project_id: str, payload: ReplanRequest) -> dict[str, Any]:
         project = store.read(project_id)
-        if project.get("status") == STATUS_RENDERING:
+        if project.get("status") in BUSY_STATUSES:
             raise HTTPException(status_code=409, detail="Randarea este în curs.")
         current_subtitles = project.get("subtitles") or {}
         if current_subtitles.get("status") == "running":
@@ -1277,7 +1455,7 @@ def create_app(
         project = store.read(project_id)
         if not project.get("plan"):
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
-        if project.get("status") == STATUS_RENDERING:
+        if project.get("status") in BUSY_STATUSES:
             raise HTTPException(
                 status_code=409,
                 detail="Randarea este în curs. Așteaptă finalizarea ei înainte de subtitrări.",
@@ -1306,8 +1484,7 @@ def create_app(
             "updated_at": _now(),
         }
         store.write(project)
-        thread = threading.Thread(target=_subtitles_job, args=(project_id, normalized), daemon=True)
-        thread.start()
+        _start_job(_subtitles_job, project_id, normalized)
         return _public_project(project)
 
     def _subtitle_file(project_id: str, suffix: str) -> Path:
@@ -1418,12 +1595,36 @@ def create_app(
             except Exception:  # noqa: BLE001, S110 - never let bookkeeping kill the job thread
                 pass
 
+    def _run_queued_render(job: dict[str, Any]) -> None:
+        """Queue worker body: restore the account, then run the usual render job."""
+        user = cloud_accounts.get(str(job.get("user_id"))) if cloud_accounts else None
+        token = _CURRENT_USER.set(user)
+        try:
+            payload = job.get("payload") or {}
+            subtitles = Path(payload["subtitles"]) if payload.get("subtitles") else None
+            _render_job(str(job.get("project_id")), subtitles, payload.get("effects") or None)
+            project = store.read(str(job.get("project_id")))
+            if project.get("status") == STATUS_ERROR:
+                raise FramaFluxError(project.get("error") or "Randarea din coadă a eșuat.")
+        finally:
+            _CURRENT_USER.reset(token)
+
+    if studio_mode == "cloud":
+        try:
+            render_slots = max(1, int(os.environ.get("FRAMAFLUX_CLOUD_RENDER_SLOTS", "1") or 1))
+        except ValueError:
+            render_slots = 1
+        cloud_queue = RenderQueue(
+            root / "cloud" / "queue", _run_queued_render, slots=render_slots
+        )
+    app.state.queue = cloud_queue
+
     @app.post("/api/projects/{project_id}/render")
     def render(project_id: str, payload: RenderRequest | None = None) -> dict[str, Any]:
         project = store.read(project_id)
         if not project.get("plan"):
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
-        if project.get("status") == STATUS_RENDERING:
+        if project.get("status") in BUSY_STATUSES:
             raise HTTPException(status_code=409, detail="Randarea este deja în curs.")
         subs = project.get("subtitles") or {}
         if subs.get("status") == "running":
@@ -1461,6 +1662,34 @@ def create_app(
                         ),
                     )
                 effects_payload = normalized_effects
+        project["error"] = None
+        project["result"] = None
+        project["effects"] = None
+        active = active_effects(effects_payload) if effects_payload else []
+        if cloud_queue is not None:
+            user_id = _current_user_id()
+            if user_id is None:
+                raise HTTPException(status_code=401, detail="Autentificare necesară.")
+            job = cloud_queue.submit(
+                user_id,
+                project_id,
+                payload={
+                    "subtitles": str(subtitle_file) if subtitle_file else None,
+                    "effects": effects_payload,
+                },
+            )
+            project["status"] = STATUS_QUEUED
+            project["progress"] = f"În coadă la randare (poziția {job['position']})..."
+            store.write(project)
+            return {
+                "id": project_id,
+                "status": STATUS_QUEUED,
+                "position": job["position"],
+                "job_id": job["id"],
+                "burn_subtitles": subtitle_file is not None,
+                "effects": active,
+            }
+
         project["status"] = STATUS_RENDERING
         if effects_payload:
             project["progress"] = (
@@ -1472,23 +1701,17 @@ def create_app(
             project["progress"] = (
                 "Pornire FFmpeg (cu subtitrări arse)..." if subtitle_file else "Pornire FFmpeg..."
             )
-        project["error"] = None
-        project["result"] = None
-        project["effects"] = None
         store.write(project)
-        thread = threading.Thread(
-            target=_render_job, args=(project_id, subtitle_file, effects_payload), daemon=True
-        )
-        thread.start()
+        _start_job(_render_job, project_id, subtitle_file, effects_payload)
         return {
             "id": project_id,
             "status": STATUS_RENDERING,
             "burn_subtitles": subtitle_file is not None,
-            "effects": active_effects(effects_payload) if effects_payload else [],
+            "effects": active,
         }
 
     def _rendered_output(project: dict[str, Any]) -> Path:
-        if project.get("status") == STATUS_RENDERING:
+        if project.get("status") in BUSY_STATUSES:
             raise HTTPException(
                 status_code=409,
                 detail="Randarea este în curs. Descarcă videoclipul după ce verificarea se încheie.",
@@ -1555,7 +1778,7 @@ def create_app(
         plan = project.get("plan")
         if not plan:
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
-        if project.get("status") == STATUS_RENDERING:
+        if project.get("status") in BUSY_STATUSES:
             raise HTTPException(
                 status_code=409,
                 detail="Randarea este în curs. Așteaptă finalizarea ei înainte de efecte.",
@@ -1811,9 +2034,7 @@ def create_app(
             return project_state
 
         updated = final_store.update(project_id, start)
-        threading.Thread(
-            target=_final_transcribe_job, args=(final_store, project_id, payload), daemon=True
-        ).start()
+        _start_job(_final_transcribe_job, final_store, project_id, payload)
         return _final_public(updated)
 
     @app.post("/api/final/projects/{project_id}/subtitles")
@@ -1857,11 +2078,7 @@ def create_app(
             return project_state
 
         updated = final_store.update(project_id, start)
-        threading.Thread(
-            target=_final_subtitles_job,
-            args=(final_store, project_id, payload, lang, text_value),
-            daemon=True,
-        ).start()
+        _start_job(_final_subtitles_job, final_store, project_id, payload, lang, text_value)
         return _final_public(updated)
 
     @app.post("/api/final/projects/{project_id}/render")
@@ -1912,9 +2129,7 @@ def create_app(
             return project_state
 
         updated = final_store.update(project_id, start)
-        threading.Thread(
-            target=_final_render_job, args=(final_store, project_id, request), daemon=True
-        ).start()
+        _start_job(_final_render_job, final_store, project_id, request)
         return _final_public(updated)
 
     def _final_draft_response(project_id: str, suffix: str, media_type: str) -> Response:
@@ -2054,6 +2269,11 @@ def run_studio(
     if open_browser and host not in ("0.0.0.0", "::"):
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     print(f"FramaFlux Studio: {url}")
+    if mode == "cloud":
+        print(
+            "Mod cloud: conturi, upload și coadă de randare. "
+            "Datele fiecărui cont stau separat în studio_data/cloud/users/."
+        )
     print("Oprește cu Ctrl+C.")
     try:
         uvicorn.run(app, host=host, port=port, log_level="info")

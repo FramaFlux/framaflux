@@ -85,7 +85,9 @@ clip order, warnings, next commands).
 pipeline through a REST API (`/api/health`, `/api/defaults`, `/api/fonts`,
 `/api/projects`, `/api/uploads`, `/api/projects/{id}/plan|report.md|replan|render|video|download|verify|premiere.xml`,
 `POST /api/projects/{id}/subtitles`, `GET /api/projects/{id}/subtitles.ass|.srt|.json`,
-`POST /api/projects/{id}/effects`, `GET /api/projects/{id}/effects.json|.html`
+`POST /api/projects/{id}/effects`, `GET /api/projects/{id}/effects.json|.html`,
+`POST /api/auth/register|login`, `GET /api/auth/me`, `POST /api/auth/logout`,
+`GET /api/queue`
 plus the final-video (no timeline) flow: `/api/final/uploads`,
 `/api/final/projects[/{id}]` (GET/POST/PATCH), `POST /api/final/projects/{id}/transcribe|subtitles|render`,
 `GET /api/final/projects/{id}/draft.txt|.srt|.ass|.json`, `/subtitles.ass|.srt|.json`,
@@ -283,6 +285,25 @@ framaflux render <plan.json> --effects                 # render, then apply the 
   effects with 422 (invalid/none active) or 503 (HyperFrames missing) and
   replanning drops the effects project.
 
+Cloud mode (E6) — `framaflux studio --mode cloud` (or `FRAMAFLUX_STUDIO_MODE=cloud`):
+
+- **Accounts** — register/login from the UI or the API; passwords are scrypt
+  hashes with a per-account salt and session tokens are stored only as SHA-256
+  hashes (`cloud/sessions.json`, 30 days, revoked on logout). Every `/api/*`
+  request except `/api/health` and `/api/auth/*` needs `Authorization: Bearer
+  <token>` (401 otherwise). The UI shows a login/register gate and a user chip.
+- **Isolation** — each account writes under
+  `studio_data/cloud/users/<id>/data/` (projects, uploads, final-video projects,
+  Whisper cache); another account gets 404 for those ids. Local folder paths are
+  refused (403) in cloud mode: use `/api/uploads`.
+- **Render queue** — `POST /api/projects/{id}/render` enqueues a job
+  (`status: queued`, `position`); a persisted FIFO worker renders one job at a
+  time (`FRAMAFLUX_CLOUD_RENDER_SLOTS`, default 1). `GET /api/queue` lists the
+  account's jobs. A restart marks interrupted jobs as errors instead of leaving
+  them stuck. Local mode keeps rendering immediately, as before.
+- Never claim `framaflux.ro` is live: cloud mode is implemented locally, but
+  hosting/HTTPS/deploy are a separate step.
+
 ## How the pipeline works
 
 1. `scan` — ffprobe metadata per clip: duration, display resolution (rotation
@@ -451,6 +472,10 @@ Ask before changing them globally; per-run CLI flags are fine.
 - The Studio frontend is a static app and the API is versioned under `/api/*`;
   keep them decoupled so `framaflux.ro` can reuse both. Never hardcode local
   filesystem paths into the frontend.
+- Cloud mode (E6) is server-side-ready: accounts + bearer sessions, per-account
+  data roots and the persisted render queue (`src/framaflux/cloud.py`). The
+  frontend logs in through `/api/auth/*` and shows queue positions. Deployment
+  (hosting, HTTPS, secrets) is intentionally out of the local flow.
 - The repo is **public** since 2026-12-20 and GitHub Pages is enabled from
   `main` / `docs/` at https://framaflux.github.io/framaflux/ (D021). Keep
   internal `.md` links on the landing page pointing to GitHub blob URLs. Never

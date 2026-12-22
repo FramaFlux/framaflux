@@ -41,9 +41,41 @@
         <span class="engine-dot" aria-hidden="true"></span>
         <span id="engineText">Se conectează...</span>
       </button>
+      <button class="user-chip hidden" id="userChip" type="button" title="Ieși din cont">
+        <span class="user-dot" aria-hidden="true"></span>
+        <span id="userName">Cont</span>
+        <span aria-hidden="true">⎋</span>
+      </button>
       <button class="icon-button" id="refreshBtn" type="button" title="Reîmprospătează" aria-label="Reîmprospătează">↻</button>
     </div>
   </header>
+
+  <section class="auth-gate hidden" id="authGate" aria-labelledby="authTitle">
+    <div class="auth-card">
+      <p class="card-kicker">FRAMAFLUX CLOUD</p>
+      <h1 id="authTitle">Intră în cont<span class="gold">.</span></h1>
+      <p class="muted">Contul ține proiectele, încărcările și randările tale separate pe server. Randările trec printr-o coadă, una la un moment dat.</p>
+      <div class="segmented auth-tabs" role="tablist" aria-label="Autentificare sau cont nou">
+        <button class="seg-btn is-active" id="authTabLogin" type="button" role="tab" aria-selected="true">Autentificare</button>
+        <button class="seg-btn" id="authTabRegister" type="button" role="tab" aria-selected="false">Cont nou</button>
+      </div>
+      <label class="field">
+        <span class="field-label">Email</span>
+        <input id="authEmail" type="email" autocomplete="email" spellcheck="false" placeholder="nume@exemplu.ro" />
+      </label>
+      <label class="field hidden" id="authNameField">
+        <span class="field-label">Nume <small>opțional</small></span>
+        <input id="authName" type="text" autocomplete="name" maxlength="80" placeholder="Cum te cheamă" />
+      </label>
+      <label class="field">
+        <span class="field-label">Parolă</span>
+        <input id="authPassword" type="password" autocomplete="current-password" placeholder="cel puțin 8 caractere" />
+      </label>
+      <button class="btn btn-gold btn-wide" id="authSubmit" type="button">Intră în cont</button>
+      <p class="form-status" id="authStatus" role="status"></p>
+      <p class="auth-note">Conturile există doar în modul cloud (<code>framaflux studio --mode cloud</code>). Local pornește direct, fără autentificare.</p>
+    </div>
+  </section>
 
   <div class="disconnected hidden" id="disconnectedBanner" role="status">
     <div>
@@ -57,7 +89,7 @@
     </div>
   </div>
 
-  <main class="shell">
+  <main class="shell" id="appShell">
     <aside class="rail">
       <div class="mode-switch" role="tablist" aria-label="Flux de lucru">
         <button class="mode-btn is-active" id="modeEdit" type="button" role="tab" aria-selected="true" title="Montaj pe ritm: clipuri + piesă → plan → randare">Montaj pe ritm</button>

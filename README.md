@@ -65,6 +65,9 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 - **Controlat din chat** — skill OpenCode + 7 comenzi (`/montaj`, `/planifica`,
   `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`): planul și
   raportul lui Markdown sunt arătate înainte de randare.
+- **Gata de cloud** — modul `cloud` al Studio are conturi cu sesiuni, date
+  separate pe fiecare cont (proiecte, upload-uri, cache Whisper) și o coadă de
+  randare persistentă, un job odată; local rămâne fără autentificare.
 - **Predare profesională** — export FCP7 XML pentru Premiere Pro 2019.
 
 ---
@@ -80,9 +83,9 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E3** | Comenzi din chat + raport de plan | ✅ Finalizat · skill OpenCode + 6 comenzi (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/premiere`, `/verifica`) + raport Markdown (`framaflux report`, buton Studio „Raport plan”) |
 | **E4** | Subtitrări karaoke cu Whisper | ✅ Finalizat · transcriere locală cu timp pe cuvânt (`faster-whisper`, implicit `medium`, fallback CPU), transcriitor standalone (`framaflux transcribe`), catalog de fonturi cu verificarea diacriticelor românești (`framaflux fonts`), ASS/SRT/JSON, 3 moduri de evidențiere (`jump`, `sweep`, `active`), flux „video final” cu text corectat aliniat pe voce + MP4 nou (`framaflux final`, `framaflux burn`), burn-in în randarea pe plan și în Studio |
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
-| **E6** | Cloud public `framaflux.ro` (conturi, upload, randare pe server) | ⚪ Planificat · arhitectura e pregătită (UI + API separate, mod `cloud`) |
+| **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 130 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 136 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -115,7 +118,8 @@ MP4-ul verificat (9/9 verificări, -14.0 LUFS).
 ## FramaFlux Studio (interfață web locală)
 
 ```powershell
-framaflux studio
+framaflux studio                # local, fără autentificare
+framaflux studio --mode cloud   # conturi + coadă de randare (ca la framaflux.ro)
 ```
 
 Se deschide în browser la `http://127.0.0.1:8765/` o interfață black & gold, cu
@@ -143,7 +147,7 @@ cardul **Regenerează planul**, ca să încerci rapid alt număr fără reîncă
 
 🌐 **Site public:** <https://framaflux.github.io/framaflux/> (GitHub Pages, din `docs/`)
 · 💻 **Cod:** <https://github.com/FramaFlux/framaflux> (public)
-· 🚀 **Cloud planificat:** `framaflux.ro` (aceeași interfață + API)
+· 🚀 **Cloud:** `framaflux.ro` (modul `cloud` e implementat local; domeniul urmează)
 
 Interfața este separată complet de motor printr-un API REST (`/api/health`,
 `/api/projects`, `/api/uploads`, `/api/projects/{id}/render`,
@@ -151,7 +155,27 @@ Interfața este separată complet de motor printr-un API REST (`/api/health`,
 local, în browserul tău; aceeași interfață și același API pot fi găzduite
 ulterior pe `framaflux.ro` cu modul `cloud` (doar upload, fără acces la foldere
 de pe server) — fără rescriere. Decizia și pașii sunt în `docs/DECISIONS.md`
-(D016–D030).
+(D016–D031).
+
+**Modul cloud** (`framaflux studio --mode cloud`) adaugă peste modul local:
+
+- **Conturi și sesiuni** — înregistrare/autentificare din interfață
+  (`/api/auth/register|login|me|logout`), parole hash-uite cu scrypt și
+  token-uri de sesiune păstrate doar hash-uite (30 de zile, revocate la logout).
+- **Izolare pe cont** — fiecare cont are propriul folder de date
+  (`studio_data/cloud/users/<id>/data/` cu proiecte, upload-uri și cache-ul
+  Whisper); un cont nu vede proiectele sau fișierele altui cont.
+- **Coadă de randare** — randările intră într-o coadă FIFO persistentă
+  (`/api/queue`, poziție afișată în interfață), rulată de un worker; numărul de
+  randări simultane se setează cu `FRAMAFLUX_CLOUD_RENDER_SLOTS` (implicit 1).
+  O repornire marchează clar job-urile întrerupte, nu le lasă blocate.
+- Căile locale sunt refuzate; totul trece prin upload.
+- Linkurile de media/descărcare poartă token-ul în query string (doar cererile
+  de citire), fiindcă playerul și linkurile `<a download>` nu pot trimite
+  header-e; restul API-ului folosește `Authorization: Bearer`.
+
+Publicarea pe domeniu mai are nevoie de găzduire, HTTPS și un proces de
+deploy — restul (conturi, izolare, coadă, interfață) este gata.
 
 | Plan pe bătaie | Randare + verificare |
 |---|---|
@@ -414,6 +438,7 @@ framaflux/
 │  ├─ final.py             # video final: draft, alinierea textului corectat pe voce, nume derivate
 │  ├─ premiere.py          # export timeline FCP7 XML (xmeml) pentru Premiere Pro
 │  ├─ effects.py           # efecte și titluri pe bătaie: compoziție HyperFrames + randare
+│  ├─ cloud.py             # modul cloud: conturi, sesiuni, coadă de randare
 │  ├─ hf_assets/           # GSAP local pentru compozițiile HyperFrames (fără rețea)
 │  └─ studio/              # FramaFlux Studio: FastAPI + static/ (HTML, CSS, JS)
 ├─ .opencode/skills/       # skill-uri locale proiectului

@@ -11,9 +11,13 @@
   const VIDEO_EXT = [".mp4", ".mov", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".m4v"];
   const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aiff", ".aif", ".wma"];
   const API_KEY = "framaflux.studio.api";
+  const TOKEN_KEY = "framaflux.studio.token";
 
   const state = {
     api: "",
+    token: localStorage.getItem(TOKEN_KEY) || "",
+    user: null,
+    authMode: "login",
     health: null,
     defaults: null,
     mode: "local",
@@ -101,6 +105,15 @@
 
   const apiUrl = (path) => `${state.api}${path}`;
 
+  // Media/download links open outside fetch(), so they carry the session token
+  // as a query parameter (accepted for reads only).
+  const authUrl = (url) => {
+    const text = String(url || "");
+    if (!state.token || !text) return text;
+    const sep = text.includes("?") ? "&" : "?";
+    return `${text}${sep}token=${encodeURIComponent(state.token)}`;
+  };
+
   class ApiError extends Error {
     constructor(message, status) {
       super(message);
@@ -109,9 +122,11 @@
   }
 
   const api = async (path, options = {}) => {
+    const headers = { ...(options.headers || {}) };
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
     let response;
     try {
-      response = await fetch(apiUrl(path), options);
+      response = await fetch(apiUrl(path), { ...options, headers });
     } catch {
       throw new ApiError("Motorul local nu răspunde. Pornește `framaflux studio`.", 0);
     }
@@ -154,17 +169,124 @@
     }
   };
 
+  const showAuthGate = (show) => {
+    $("#authGate").classList.toggle("hidden", !show);
+    $("#appShell").classList.toggle("hidden", show);
+  };
+
+  const clearToken = () => {
+    state.token = "";
+    state.user = null;
+    localStorage.removeItem(TOKEN_KEY);
+  };
+
+  const updateUserChip = () => {
+    const chip = $("#userChip");
+    if (!chip) return;
+    const user = state.user;
+    chip.classList.toggle("hidden", !user);
+    if (user) $("#userName").textContent = user.name || user.email;
+  };
+
+  const setAuthStatus = (text, kind = "") => {
+    const el = $("#authStatus");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("is-error", kind === "error");
+    el.classList.toggle("is-busy", kind === "busy");
+  };
+
+  const setAuthMode = (mode) => {
+    state.authMode = mode === "register" ? "register" : "login";
+    const register = state.authMode === "register";
+    $("#authTabLogin").classList.toggle("is-active", !register);
+    $("#authTabRegister").classList.toggle("is-active", register);
+    $("#authTabLogin").setAttribute("aria-selected", String(!register));
+    $("#authTabRegister").setAttribute("aria-selected", String(register));
+    $("#authNameField").classList.toggle("hidden", !register);
+    $("#authSubmit").textContent = register ? "Creează contul" : "Intră în cont";
+    $("#authPassword").setAttribute("autocomplete", register ? "new-password" : "current-password");
+    setAuthStatus("");
+  };
+
+  const submitAuth = async () => {
+    const email = $("#authEmail").value.trim();
+    const password = $("#authPassword").value;
+    if (!email || !password) {
+      setAuthStatus("Scrie emailul și parola.", "error");
+      return;
+    }
+    const button = $("#authSubmit");
+    button.disabled = true;
+    setAuthStatus(state.authMode === "register" ? "Creez contul..." : "Verific contul...", "busy");
+    try {
+      const body = { email, password };
+      if (state.authMode === "register") body.name = $("#authName").value.trim() || undefined;
+      const payload = await postJson(`/api/auth/${state.authMode}`, body);
+      state.token = payload.token;
+      state.user = payload.user;
+      localStorage.setItem(TOKEN_KEY, payload.token);
+      setAuthStatus("");
+      showAuthGate(false);
+      await connect();
+    } catch (error) {
+      setAuthStatus(error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await postJson("/api/auth/logout", {});
+    } catch {
+      /* the token may already be expired; clear it anyway */
+    }
+    clearToken();
+    location.reload();
+  };
+
   const connect = async ({ quiet = false } = {}) => {
     setEngine("checking", "Se conectează...");
     try {
       const health = await api("/api/health");
       state.health = health;
       state.mode = health.mode || "local";
+      if (health.auth_required) {
+        if (!state.token) {
+          showAuthGate(true);
+          setEngine("offline", "Autentificare necesară");
+          return false;
+        }
+        try {
+          const me = await api("/api/auth/me");
+          state.user = me.user;
+        } catch (error) {
+          if (error.status === 401) {
+            clearToken();
+            showAuthGate(true);
+            setEngine("offline", "Autentificare necesară");
+            return false;
+          }
+          throw error;
+        }
+        if (!state.user) {
+          clearToken();
+          showAuthGate(true);
+          setEngine("offline", "Autentificare necesară");
+          return false;
+        }
+      } else {
+        state.user = null;
+        showAuthGate(false);
+      }
+      updateUserChip();
       setEngine("online", state.mode === "cloud" ? "Cloud · online" : "Motor local · online");
       showDisconnected(false);
       $("#footerMode").textContent =
         state.mode === "cloud" ? "FramaFlux Cloud · randare pe server" : "Local-first · fără cloud";
       await loadDefaults();
+      loadFonts();
       await loadProjects();
       return true;
     } catch (error) {
@@ -193,6 +315,7 @@
 
   const RECENT_STATE = {
     ready: "gata",
+    queued: "în coadă",
     transcribing: "transcrie",
     subtitling: "generează subtitrări",
     rendering: "se randează",
@@ -965,10 +1088,10 @@
       `${stats.model}/${stats.language || "auto"} · ${engineText}${cached ? "" : cached}`;
     const slug = project?.plan?.project?.slug || "framaflux";
     const ass = $("#subDownloadAss");
-    if (sub.ass_url) ass.href = `${sub.ass_url}?v=${Date.now()}`;
+    if (sub.ass_url) ass.href = authUrl(`${sub.ass_url}?v=${Date.now()}`);
     ass.setAttribute("download", `${slug}_subtitrari.ass`);
     const srt = $("#subDownloadSrt");
-    if (sub.srt_url) srt.href = `${sub.srt_url}?v=${Date.now()}`;
+    if (sub.srt_url) srt.href = authUrl(`${sub.srt_url}?v=${Date.now()}`);
     srt.setAttribute("download", `${slug}_subtitrari.srt`);
     showSubtitleCues(sub);
   };
@@ -1291,7 +1414,7 @@
     const transcribeBtn = $("#finalTranscribeBtn");
     const textWarnings = [...((transcript && transcript.warnings) || [])];
     if (transcript?.status === "done" && transcript.txt_url) {
-      draftLink.href = `${transcript.txt_url}?v=${Date.now()}`;
+      draftLink.href = authUrl(`${transcript.txt_url}?v=${Date.now()}`);
       draftLink.setAttribute("download", outputs.draft_txt || `${video.file || "video"}_transcriere.txt`);
       draftLink.classList.remove("hidden");
     } else {
@@ -1401,7 +1524,7 @@
         const link = (selector, url, filename) => {
           const el = $(selector);
           if (!el) return;
-          el.href = `${url}?v=${Date.now()}`;
+          el.href = authUrl(`${url}?v=${Date.now()}`);
           el.setAttribute("download", filename);
         };
         link("#finalSubAss", sub.ass_url, outputs.ass || "subtitrari.ass");
@@ -1455,11 +1578,11 @@
         if (state.finalVideoKey !== videoKey) {
           state.finalVideoKey = videoKey;
           const videoEl = $("#finalResultVideo");
-          videoEl.src = `${project.video_url}?v=${Date.now()}`;
+          videoEl.src = authUrl(`${project.video_url}?v=${Date.now()}`);
           videoEl.load();
         }
         $("#finalResultDuration").textContent = fmtDur(result.duration || video.duration);
-        $("#finalDownloadBtn").href = `${project.download_url}?v=${Date.now()}`;
+        $("#finalDownloadBtn").href = authUrl(`${project.download_url}?v=${Date.now()}`);
         $("#finalDownloadBtn").setAttribute("download", outputs.video || "final_subtitrari.mp4");
         $("#finalOutputPath").textContent = result.output || "";
         const stats = [
@@ -1817,7 +1940,7 @@
 
   const renderProject = async () => {
     if (!state.project) return;
-    if (state.project.status === "rendering") {
+    if (["rendering", "queued"].includes(state.project.status)) {
       setStep(3);
       startPolling();
       return;
@@ -1828,18 +1951,21 @@
         `/api/projects/${encodeURIComponent(state.project.id)}/render`,
         { burn_subtitles: $("#subBurn").checked, effects }
       );
-      state.project.status = "rendering";
+      const queued = started?.status === "queued";
+      state.project.status = queued ? "queued" : "rendering";
       state.project.result = null;
       const withEffects = Boolean(started?.effects?.length);
       showRenderProgress(
-        started?.burn_subtitles && withEffects
+        queued
+          ? `În coadă la randare (poziția ${started.position ?? 1})...`
+          : started?.burn_subtitles && withEffects
           ? "Se pregătește randarea cu subtitrări + efecte HyperFrames..."
           : withEffects
           ? "Se pregătește randarea cu efecte HyperFrames..."
           : started?.burn_subtitles
           ? "Se pregătește randarea cu subtitrări arse..."
           : "Se pregătește randarea...",
-        12
+        queued ? 8 : 12
       );
       setStep(3);
       startPolling();
@@ -1872,10 +1998,11 @@
       try {
         const project = await api(`/api/projects/${encodeURIComponent(state.project.id)}`);
         state.project = project;
-        if (project.status === "rendering") {
-          const progress = project.progress || "FFmpeg lucrează.";
+        if (project.status === "rendering" || project.status === "queued") {
+          const queued = project.status === "queued";
+          const progress = project.progress || (queued ? "În coadă la randare..." : "FFmpeg lucrează.");
           const verifying = progress.toLowerCase().includes("verific");
-          showRenderProgress(progress, verifying ? 86 : 45);
+          showRenderProgress(progress, queued ? 8 : verifying ? 86 : 45);
           state.pollTimer = setTimeout(tick, 1200);
           return;
         }
@@ -1926,7 +2053,7 @@
       : "MP4 generat, dar verificarea a semnalat problemele de mai jos.";
 
     const video = $("#resultVideo");
-    video.src = `${project.video_url}?v=${Date.now()}`;
+    video.src = authUrl(`${project.video_url}?v=${Date.now()}`);
     video.load();
     $("#videoDuration").textContent = fmtDur(timeline.duration);
 
@@ -1949,7 +2076,7 @@
       )
       .join("");
 
-    $("#downloadBtn").href = project.download_url || "#";
+    $("#downloadBtn").href = authUrl(project.download_url) || "#";
     $("#downloadBtn").setAttribute("download", `${plan.project?.slug || "framaflux"}.mp4`);
     $("#outputPath").textContent = result.output || "";
 
@@ -2013,7 +2140,7 @@
         return;
       }
       const link = document.createElement("a");
-      link.href = `${project.report_url}?v=${Date.now()}`;
+      link.href = authUrl(`${project.report_url}?v=${Date.now()}`);
       link.download = `${project.plan?.project?.slug || "framaflux"}_raport.md`;
       document.body.appendChild(link);
       link.click();
@@ -2034,7 +2161,7 @@
         return;
       }
       const link = document.createElement("a");
-      link.href = `${project.premiere_url}?v=${Date.now()}`;
+      link.href = authUrl(`${project.premiere_url}?v=${Date.now()}`);
       link.download = `${project.plan?.project?.slug || "framaflux"}.xml`;
       document.body.appendChild(link);
       link.click();
@@ -2097,6 +2224,15 @@
       await connect();
     });
     $("#retryBtn").addEventListener("click", () => connect());
+    $("#authTabLogin").addEventListener("click", () => setAuthMode("login"));
+    $("#authTabRegister").addEventListener("click", () => setAuthMode("register"));
+    $("#authSubmit").addEventListener("click", submitAuth);
+    ["#authEmail", "#authPassword", "#authName"].forEach((selector) => {
+      $(selector).addEventListener("keydown", (event) => {
+        if (event.key === "Enter") submitAuth();
+      });
+    });
+    $("#userChip").addEventListener("click", logout);
     $("#premiereBtn").addEventListener("click", downloadPremiere);
     $("#planPremiereBtn").addEventListener("click", downloadPremiere);
     $("#planReportBtn").addEventListener("click", downloadReport);
@@ -2106,8 +2242,13 @@
       try {
         const project = await api(`/api/projects/${encodeURIComponent(state.project.id)}`);
         state.project = project;
-        if (project.status === "rendering") {
-          toast("Randarea este în curs. Descărcarea se activează după verificare.", true);
+        if (project.status === "rendering" || project.status === "queued") {
+          toast(
+            project.status === "queued"
+              ? "Randarea este în coadă. Descărcarea se activează după verificare."
+              : "Randarea este în curs. Descărcarea se activează după verificare.",
+            true
+          );
           showRenderProgress(project.progress || "Randarea continuă...", 45);
           setStep(3);
           startPolling();
@@ -2118,7 +2259,7 @@
           return;
         }
         const link = document.createElement("a");
-        link.href = `${project.download_url}?v=${Date.now()}`;
+        link.href = authUrl(`${project.download_url}?v=${Date.now()}`);
         link.download = `${project.plan?.project?.slug || "framaflux"}.mp4`;
         document.body.appendChild(link);
         link.click();
@@ -2151,7 +2292,7 @@
         if (step === 2 && state.project?.plan) showProject(state.project);
         if (step === 3) {
           if (state.project?.result?.output) showResult(state.project);
-          else if (state.project?.status === "rendering") startPolling();
+          else if (["rendering", "queued"].includes(state.project?.status)) startPolling();
           setStep(3);
         }
       });
@@ -2243,7 +2384,6 @@
     refreshFinalUI(null);
     updateFinalTextMeta();
     setWorkflow("edit");
-    loadFonts();
     await connect({ quiet: true });
   };
 
