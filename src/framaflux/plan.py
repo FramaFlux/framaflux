@@ -115,14 +115,16 @@ def _clip_in_point(
     needed_frames: int,
     occurrence: int,
     fps: int,
-    used_in_frames: set[int] | None = None,
+    used_windows: list[tuple[int, int]] | None = None,
 ) -> tuple[int, int, float | None]:
     """Pick the most interesting deterministic source window for one clip use.
 
     The analyzer's interest curve is evaluated against every valid window that
     stays clear of the clip's opening/closing edges. Reuse of the same clip
-    prefers the next-best unused window. Without an analysis, a deterministic
-    hash-based position is used.
+    prefers the next-best unused window, and a window that does not overlap a
+    previously used one (important when the whole montage comes from a single
+    continuous video). Without an analysis, a deterministic hash-based position
+    is used.
     """
     clip_frames = math.floor(float(clip["duration"]) * fps + 1e-6)
     if clip_frames < needed_frames:
@@ -168,11 +170,35 @@ def _clip_in_point(
         return abs(((relative - fraction + 0.5) % 1.0) - 0.5)
 
     scored.sort(key=lambda item: (-item[1], cyclic_distance(item[0]), item[0]))
-    used = used_in_frames or set()
-    chosen_frame, chosen_score = next(
-        ((frame, score) for frame, score in scored if frame not in used),
-        scored[0],
+    used = list(used_windows or [])
+
+    def overlaps(frame: int, start: int, end: int) -> bool:
+        return start < frame + needed_frames and frame < end
+
+    # 1) best window that overlaps nothing already used, as long as it is not
+    #    much worse than the best one (a long continuous video has room to
+    #    spread out; a short clip may not); 2) best exactly-new in-point;
+    # 3) the best-scored window (all material already covered).
+    best_score = scored[0][1]
+    non_overlapping = next(
+        (
+            (frame, score)
+            for frame, score in scored
+            if not any(overlaps(frame, start, end) for start, end in used)
+        ),
+        None,
     )
+    if non_overlapping is not None and non_overlapping[1] >= 0.55 * best_score:
+        chosen_frame, chosen_score = non_overlapping
+    else:
+        chosen_frame, chosen_score = next(
+            (
+                (frame, score)
+                for frame, score in scored
+                if all(frame != start for start, _ in used)
+            ),
+            scored[0],
+        )
     return int(chosen_frame), clip_frames, round(float(chosen_score), 4)
 
 
@@ -459,7 +485,12 @@ def build_plan(
     all_clips, order_used, timed_clips = _order_clips(clips, order_requested, warnings)
     selection_applied = False
     clips = all_clips
-    if target_clips > 0:
+    if target_clips > 0 and len(all_clips) == 1:
+        warnings.append(
+            "Ai un singur video continuu: ignor numărul țintă de clipuri și iau "
+            "bucăți diferite din el, pe ritm."
+        )
+    elif target_clips > 0:
         requested = min(target_clips, len(all_clips))
         typical_seconds = min(max_clip, max(min_clip, target / max(requested, 1)))
         min_span = min_clip
@@ -550,7 +581,7 @@ def build_plan(
 
     segments: list[dict[str, Any]] = []
     use_counts: dict[str, int] = {}
-    used_in_frames: dict[str, set[int]] = {}
+    used_windows: dict[str, list[tuple[int, int]]] = {}
     for i in range(len(frame_bounds) - 1):
         start_frame = frame_bounds[i]
         stop_frame = frame_bounds[i + 1]
@@ -561,12 +592,12 @@ def build_plan(
         file_name = str(clip["file"])
         occurrence = use_counts.get(file_name, 0)
         use_counts[file_name] = occurrence + 1
-        seen_frames = used_in_frames.setdefault(file_name, set())
+        seen_windows = used_windows.setdefault(file_name, [])
 
         in_frame, _clip_frames, source_interest = _clip_in_point(
-            clip, seg_frames, occurrence, fps, seen_frames
+            clip, seg_frames, occurrence, fps, seen_windows
         )
-        seen_frames.add(in_frame)
+        seen_windows.append((in_frame, in_frame + seg_frames))
         source_in = in_frame / fps
         source_out = (in_frame + seg_frames) / fps
         seg_duration = seg_frames / fps
@@ -867,12 +898,17 @@ def print_plan(plan: dict[str, Any], plan_path: str | None = None) -> None:
             selected_text += ", păstrate în ordinea filmării"
         brand.emit("  " + brand.muted("Selecție: ") + brand.cream(selected_text))
     if diag["repeated_uses"]:
-        brand.emit(
-            "  "
-            + brand.muted(
-                f"{diag['repeated_uses']} refolosiri de clipuri (ordinea folderului, ciclic)."
+        if plan["clips"]["count"] == 1:
+            reuse_text = (
+                f"{diag['segments']} bucăți tăiate din același video continuu, "
+                "din porțiuni diferite."
             )
-        )
+        else:
+            reuse_text = (
+                f"{diag['repeated_uses']} refolosiri de clipuri "
+                "(ordinea folderului, ciclic)."
+            )
+        brand.emit("  " + brand.muted(reuse_text))
     if plan_path:
         brand.emit("  " + brand.muted("Plan JSON: ") + brand.gold(str(plan_path)))
     for warning in diag.get("warnings", []):

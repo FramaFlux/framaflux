@@ -275,7 +275,7 @@ ca lumină.
 ## 10. Calitate și testare
 
 - **Teste unitare** pentru planificare: tăieturi pe bătaie, ritm variat ales după muzică (programare dinamică), selecția ferestrelor interesante, ordine cronologică după metadate, durată totală, refolosirea clipurilor din porțiuni diferite.
-- **144 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + stil din Reels + conturi/coadă cloud + Studio API) trec în acest moment.
+- **146 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + stil din Reels + conturi/coadă cloud + Studio API) trec în acest moment.
 - **Test de integrare** cu clipuri sintetice (bare de culoare + metronom), fără media cu drepturi.
 - **Verificare automată** a output-ului cu ffprobe: durată, rezoluție, fps, audio, loudness.
 - **`--dry-run`** pentru a vedea planul fără randare.

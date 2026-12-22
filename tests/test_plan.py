@@ -318,6 +318,50 @@ def test_plan_prefers_highlighted_windows_away_from_clip_edges() -> None:
     assert len(set(in_points)) == len(in_points)
 
 
+def _non_overlapping(windows: list[tuple[float, float]]) -> bool:
+    import itertools
+
+    ordered = sorted(windows)
+    return all(later[0] >= earlier[1] - 1e-6 for earlier, later in itertools.pairwise(ordered))
+
+
+def test_one_continuous_video_is_cut_into_distinct_pieces() -> None:
+    # A single 40 s filming: the plan must take different, non-overlapping parts.
+    curve = make_curve(0.8, frames=160)
+    scan = make_scan([40.0], highlights=[curve])
+    cfg = base_cfg(target=10.0, every=2, tolerance=1.0)
+    plan = build_plan(scan, make_beats(0.5, 20.0), cfg)
+
+    assert len(plan["segments"]) >= 4
+    assert {seg["clip"] for seg in plan["segments"]} == {"clip01.mp4"}
+    windows = [(seg["source_in"], seg["source_out"]) for seg in plan["segments"]]
+    assert len(set(windows)) == len(windows)
+    assert _non_overlapping(windows)
+    # The target clip count is meaningless for one continuous video.
+    single_cfg = base_cfg(target=10.0, every=2, tolerance=1.0)
+    single_cfg["timeline"]["target_clips"] = 5
+    single = build_plan(scan, make_beats(0.5, 20.0), single_cfg)
+    assert single["clips"]["selected_count"] == 1
+    assert any("video continuu" in w for w in single["diagnostics"]["warnings"])
+
+
+def test_several_long_videos_share_the_montage_without_repeats() -> None:
+    scans = [40.0, 30.0, 25.0]
+    curves = [make_curve(0.7, frames=160), make_curve(0.6, frames=120), make_curve(0.5, frames=100)]
+    scan = make_scan(scans, highlights=curves)
+    cfg = base_cfg(target=12.0, every=2, tolerance=1.0)
+    plan = build_plan(scan, make_beats(0.5, 20.0), cfg)
+
+    assert len(plan["segments"]) >= 6
+    assert len({seg["clip"] for seg in plan["segments"]}) == 3
+    for name in ("clip01.mp4", "clip02.mp4", "clip03.mp4"):
+        windows = [
+            (seg["source_in"], seg["source_out"]) for seg in plan["segments"] if seg["clip"] == name
+        ]
+        assert len(windows) >= 2
+        assert _non_overlapping(windows)
+
+
 def make_curve(level: float, frames: int = 24) -> dict:
     return {
         "fps": 4.0,

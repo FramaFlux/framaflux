@@ -259,10 +259,16 @@ def build_plan_report(
         add("Ordinea urmează ordinea naturală a fișierelor din folder.")
     if repeated:
         add("")
-        add(
-            f"{repeated} segmente refolosesc un clip deja folosit, din porțiuni "
-            "diferite ale acestuia (ordinea din folder, ciclic)."
-        )
+        if clip_count == 1:
+            add(
+                f"Folderul are un singur video continuu: cele {segment_count} segmente "
+                "sunt bucăți tăiate din porțiuni diferite ale aceleiași filmări."
+            )
+        else:
+            add(
+                f"{repeated} segmente refolosesc un clip deja folosit, din porțiuni "
+                "diferite ale acestuia (ordinea din folder, ciclic)."
+            )
     add("")
 
     add("## Avertismente")

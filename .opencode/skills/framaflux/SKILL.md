@@ -352,7 +352,10 @@ Cloud mode (E6) — `framaflux studio --mode cloud` (or `FRAMAFLUX_STUDIO_MODE=c
    - clips are assigned cyclically in that order; each use picks the
      highest-scoring highlight window inside the clip that stays away from the
      opening/closing edges (`max(0.35 s, 8% duration)`, limited by slack);
-     reusing a clip prefers the next-best unused in-point.
+     reusing a clip prefers a non-overlapping window (as long as it is not much
+     worse than the best), then the next-best unused in-point. So a folder with
+     one continuous filming (or a few long ones) is cut into distinct pieces
+     without manual splitting; `target_clips` is ignored for a single video.
    - everything snaps to the frame grid of the project fps; `source_interest`,
      `cut_reason`, spacing and order diagnostics are stored on each segment
      and in `diagnostics`.

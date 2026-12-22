@@ -39,6 +39,9 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   grilă fixă. Modul fix (`--cut-mode fixed --every N`) rămâne disponibil.
 - **Cadre alese** — fiecare clip este analizat, iar planul folosește fereastra
   cea mai interesantă, ferită de începutul și finalul clipului.
+- **O filmare sau mai multe** — folderul poate avea un singur video filmat
+  cap-coadă sau 2–10 filmări: planul ia bucăți diferite, cât mai puțin
+  suprapuse, din fiecare, pe ritmul piesei. Nu trebuie să tai tu clipurile.
 - **Selecție dintr-un folder mare** — câmpul **Clipuri folosite** din Studio (sau
   `framaflux plan --clips 65`, respectiv `target_clips` în config) păstrează din
   132 de cadre doar cele mai potrivite 60–70, în ordinea filmării; restul sunt
@@ -91,7 +94,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 144 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 146 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
