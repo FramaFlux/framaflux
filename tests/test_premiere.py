@@ -13,7 +13,13 @@ from framaflux.cli import main
 from framaflux.config import DEFAULT_CONFIG
 from framaflux.errors import FramaFluxError
 from framaflux.plan import build_plan
-from framaflux.premiere import AudioInfo, build_fcp7_xml, export_premiere, path_url
+from framaflux.premiere import (
+    AudioInfo,
+    build_fcp7_xml,
+    build_final_fcp7_xml,
+    export_premiere,
+    path_url,
+)
 from framaflux.scan import write_json
 
 
@@ -317,3 +323,53 @@ def test_export_premiere_default_path_and_invalid_plan(
     assert out.is_file()
     with pytest.raises(FramaFluxError):
         build_fcp7_xml({"version": 999})
+
+
+def test_final_video_xml_has_clip_audio_and_caption_markers(tmp_path: Path) -> None:
+    video = tmp_path / "final.mp4"
+    video.write_bytes(b"x")
+    cues = [
+        {"start": 0.0, "end": 1.3, "text": "Pune?i un deget"},
+        {"start": 1.3, "end": 2.92, "text": "jos daca a?i"},
+    ]
+    root = ET.fromstring(
+        build_final_fcp7_xml(
+            video,
+            name="Final Test",
+            width=1080,
+            height=1920,
+            fps=30,
+            duration=3.0,
+            cues=cues,
+            audio_info=AudioInfo(2, 48000),
+        )
+    )
+    sequence = root.find("sequence")
+    assert sequence.findtext("duration") == "90"
+    assert sequence.findtext("name") == "Final Test"
+
+    video_items = sequence.findall("media/video/track/clipitem")
+    assert len(video_items) == 1
+    assert video_items[0].findtext("start") == "0"
+    assert video_items[0].findtext("end") == "90"
+    assert unquote(video_items[0].findtext("file/pathurl")).endswith("final.mp4")
+    sample = video_items[0].find("file/media/video/samplecharacteristics")
+    assert sample.findtext("width") == "1080" and sample.findtext("height") == "1920"
+
+    audio_items = sequence.findall("media/audio/track/clipitem")
+    assert len(audio_items) == 1
+    assert audio_items[0].find("file").get("id") == "file-1"
+
+    markers = sequence.findall("marker")
+    assert [marker.findtext("name") for marker in markers] == [
+        "Pune?i un deget",
+        "jos daca a?i",
+    ]
+    assert markers[0].findtext("in") == "0" and markers[0].findtext("out") == "39"
+    assert markers[1].findtext("in") == "39" and markers[1].findtext("out") == "88"
+    assert "1.30" in markers[1].findtext("comment")
+
+    with pytest.raises(FramaFluxError, match="nu exist"):
+        build_final_fcp7_xml(tmp_path / "missing.mp4", duration=1.0)
+    with pytest.raises(FramaFluxError, match="durata"):
+        build_final_fcp7_xml(video)

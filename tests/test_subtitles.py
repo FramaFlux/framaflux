@@ -501,6 +501,47 @@ def test_render_burns_subtitles_into_video(tmp_path: Path) -> None:
     assert bright_burned > bright_clean + 100
 
 
+def test_regroup_cues_keeps_word_timings() -> None:
+    from framaflux.subtitles import regroup_cues
+
+    words = [
+        {"start": 0.0, "end": 0.3, "text": "Salut."},
+        {"start": 0.4, "end": 0.8, "text": "Copii"},
+        {"start": 0.9, "end": 1.4, "text": "Da!"},
+        {"start": 1.5, "end": 1.9, "text": "Perfect"},
+    ]
+    cue = {"start": 0.0, "end": 1.9, "text": "Salut. Copii Da! Perfect", "words": words}
+    result = regroup_cues([cue])
+    assert [item["text"] for item in result] == ["Salut.", "Copii Da!", "Perfect"]
+    assert result[0]["end"] == 0.3
+    assert result[1]["start"] == 0.4 and result[1]["end"] == 1.4
+    assert result[2]["words"][0]["start"] == 1.5
+    # A cue without words is left as it is.
+    plain = {"start": 2.0, "end": 3.0, "text": "fără cuvinte"}
+    assert regroup_cues([plain]) == [plain]
+
+
+def test_sentence_end_starts_a_new_caption() -> None:
+    from framaflux.subtitles import ends_sentence, timeline_cues
+
+    assert ends_sentence("sector.") is True
+    assert ends_sentence('gata!"') is True
+    assert ends_sentence("Da!") is True
+    assert ends_sentence("Da") is False
+    assert ends_sentence("") is False
+
+    words = _words(
+        (0.0, 0.4, "Bună."),
+        (0.5, 0.9, "Salut"),
+        (1.0, 1.4, "copii"),
+        (1.5, 1.9, "Da!"),
+        (2.0, 2.4, "Perfect"),
+    )
+    cues = timeline_cues(words, 3.0)
+    # The period (and the exclamation mark) close the caption before the next word.
+    assert [cue["text"] for cue in cues] == ["Bună.", "Salut copii Da!", "Perfect"]
+
+
 def test_position_y_places_subtitles_between_presets() -> None:
     style = {**DEFAULT_STYLE, "position_y": 0.35, "font_size": 60}
     ass = build_ass([], style, 1080, 1920)

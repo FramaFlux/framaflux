@@ -318,6 +318,14 @@ def test_final_local_project_flow_matches_naming_and_guards(
     assert srt.status_code == 200 and "colindatori-sc-96 final_subtitrari.srt" in srt.headers["content-disposition"]
     assert client.get(subs["json_url"]).json()["text"] == script
 
+    # Premiere timeline of the final video, one marker per caption.
+    premiere = client.get(f"/api/final/projects/{project_id}/premiere.xml")
+    assert premiere.status_code == 200
+    assert premiere.headers["content-type"].startswith("application/xml")
+    assert b"<xmeml" in premiere.content
+    assert b"<marker>" in premiere.content
+    assert "colindatori-sc-96-final.xml" in premiere.headers["content-disposition"]
+
     # Frame preview: one source frame with the current ASS burned, no full render.
     class _PreviewProc:
         returncode = 0
@@ -432,6 +440,19 @@ def test_final_local_project_flow_matches_naming_and_guards(
     assert int(fields[21]) == round(720 * 0.7 - 48 * 0.55)
     for word in ("SALUT,", "COPII", "CORECTAT!"):
         assert word in restyled_ass
+
+    # Regrouping splits at sentence ends while keeping the word timings.
+    two_sentences = client.patch(
+        f"/api/final/projects/{project_id}/subtitles",
+        json={"cues": [{"start": 0.5, "end": 2.5, "text": "Salut. Copii."}]},
+    )
+    assert two_sentences.status_code == 200
+    regrouped = client.post(f"/api/final/projects/{project_id}/subtitles/regroup")
+    assert regrouped.status_code == 200, regrouped.text
+    assert [cue["text"] for cue in regrouped.json()["subtitles"]["cues"]] == [
+        "Salut.",
+        "Copii.",
+    ]
 
     reversed_times = client.patch(
         f"/api/final/projects/{project_id}/subtitles",

@@ -262,6 +262,16 @@ def _display_length(words: list[dict[str, Any]]) -> int:
     return len(join_tokens([str(w["text"]) for w in words]))
 
 
+_SENTENCE_END = (".", "!", "?", "…")
+_SENTENCE_TRAILERS = "\"')]»”’"
+
+
+def ends_sentence(text: Any) -> bool:
+    """True when a token closes a sentence („sector.”, „Da!”, „…?”)."""
+    cleaned = str(text or "").strip().rstrip(_SENTENCE_TRAILERS)
+    return bool(cleaned) and cleaned.endswith(_SENTENCE_END)
+
+
 def _group_segment_words(
     words: list[dict[str, Any]],
     *,
@@ -280,7 +290,9 @@ def _group_segment_words(
         too_long = _display_length([*current, word]) > max_chars
         too_span = word["end"] - current[0]["start"] > max_duration
         big_gap = word["start"] - previous["end"] > _GAP_SPLIT
-        if too_many or too_long or too_span or big_gap:
+        # A sentence end usually means another speaker: start a new caption.
+        sentence_end = ends_sentence(previous["text"])
+        if too_many or too_long or too_span or big_gap or sentence_end:
             groups.append(current)
             current = [word]
         else:
@@ -556,6 +568,48 @@ def edit_cues(
             }
         )
     result.sort(key=lambda cue: (cue["start"], cue["end"]))
+    return result
+
+
+def regroup_cues(
+    cues: list[dict[str, Any]], style: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Re-split existing cues into shorter captions, keeping the word timings.
+
+    Useful after generation (or after a manual edit) to apply the sentence-end
+    rule to captions that were built before it: the words and their Whisper
+    times are untouched, only the caption boundaries change.
+    """
+    st = normalize_style(style)
+    result: list[dict[str, Any]] = []
+    for cue in cues:
+        words = [word for word in (cue.get("words") or []) if has_letters(clean_token(word.get("text")))]
+        if not words:
+            result.append(cue)
+            continue
+        groups = _group_segment_words(
+            words,
+            max_chars=int(st["max_chars"]),
+            max_words=int(st["max_words"]),
+            max_duration=float(st["max_duration"]),
+        )
+        for group in groups:
+            result.append(
+                {
+                    "start": round(float(group[0]["start"]), 3),
+                    "end": round(float(group[-1]["end"]), 3),
+                    "text": join_tokens([str(word["text"]) for word in group]),
+                    "words": [
+                        {
+                            "start": round(float(word["start"]), 3),
+                            "end": round(float(word["end"]), 3),
+                            "text": str(word["text"]),
+                        }
+                        for word in group
+                    ],
+                    "regrouped": True,
+                }
+            )
     return result
 
 

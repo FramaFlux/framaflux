@@ -1652,6 +1652,13 @@
         link("#finalSubAss", sub.ass_url, outputs.ass || "subtitrari.ass");
         link("#finalSubSrt", sub.srt_url, outputs.srt || "subtitrari.srt");
         link("#finalSubJson", sub.json_url, outputs.json || "subtitrari.json");
+        const premiereXml = $("#finalPremiereXml");
+        if (premiereXml && state.final?.id) {
+          premiereXml.href = authUrl(
+            `/api/final/projects/${encodeURIComponent(state.final.id)}/premiere.xml`
+          );
+          premiereXml.setAttribute("download", `${outputs.label || "final"}.xml`);
+        }
         fillCuePreview($("#finalSubCues"), $("#finalSubNote"), sub.cues || [], sub.cues_total, style);
         renderFinalCueEditor(sub);
         renderFinalFramePreview(sub);
@@ -2722,6 +2729,19 @@
     });
     $("#finalRenderBtn").addEventListener("click", renderFinal);
     $("#finalCueSave").addEventListener("click", saveFinalCues);
+    $("#finalRegroupBtn").addEventListener("click", async () => {
+      if (!state.final?.id) return;
+      try {
+        const project = await api(
+          `/api/final/projects/${encodeURIComponent(state.final.id)}/subtitles/regroup`,
+          { method: "POST" }
+        );
+        refreshFinalUI(project);
+        toast("Subtitrarea a fost reîmpărțită pe propoziții, cu timpii păstrați.");
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
     $("#finalSaveStyleBtn").addEventListener("click", saveSubtitleDefault);
     $("#finalApplyStyleBtn").addEventListener("click", applyStyleToSavedCues);
     // Clicking the add button moves the focus to it, so remember the row the

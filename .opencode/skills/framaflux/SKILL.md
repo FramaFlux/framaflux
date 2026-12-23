@@ -246,6 +246,9 @@ framaflux render <plan.json> --subtitles             # burns output/<slug>_subti
   rest). `resolve_font` accepts a family name, a file stem or a font path and
   errors unless `--allow-missing-diacritics` is passed. Default `Arial`; count
   on the current machine: 440 styles / 130 families, 96 families complete.
+- **Caption grouping** ends a caption after a sentence end (`.` `!` `?` `…`,
+  ignoring trailing quotes): the next word usually belongs to another speaker
+  and starts a new line, on top of the max words/chars/duration/gap rules.
 - **Karaoke ASS** — styled ASS generated with libass (no fontconfig needed; FFmpeg
   resolves the font family). `color` is the base color, `highlight` is the
   spoken-word color, `outline_color`/`outline`/`shadow` keep text legible.
@@ -303,7 +306,13 @@ preset and margin), `--margin-v`,
   subtitles (the ASS keeps the old style otherwise). The PATCH also accepts
   `style` (and `allow_missing_diacritics`) to restyle the saved captions
   without retranscribing or losing corrections - Studio shows "Aplică stilul
-  pe subtitrarea salvată" exactly then. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  pe subtitrarea salvată" exactly then.
+  `GET /api/final/projects/{id}/premiere.xml` exports an FCP7 XML of the final
+  video (V1 + A1) with one ranged marker per caption (text as the marker name),
+  so the edit can continue in Premiere with the subtitles visible.
+  `POST /api/final/projects/{id}/subtitles/regroup` re-splits saved captions
+  after sentence ends (button "Reîmparte pe propoziții"), keeping the original
+  word timings - it applies the caption rule to subtitles made before it. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused

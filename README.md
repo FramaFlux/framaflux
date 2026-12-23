@@ -79,7 +79,11 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   actuală se vede pe cadre fără să arzi tot MP4-ul. Dacă schimbi fontul sau
   culorile după generare, arderea e blocată până regenerezi subtitrarea **sau**
   apeși „Aplică stilul pe subtitrarea salvată" (rescrie ASS-ul cu stilul nou,
-  păstrând textul și timpii corectați).
+  păstrând textul și timpii corectați). Un punct, semn de exclamare sau
+  întrebare închide captionul curent: următorul cuvânt (probabil alt vorbitor)
+  începe un alineat nou. Pe subtitrările deja generate, butonul „Reîmparte pe
+  propoziții" aplică regula păstrând timpii pe cuvinte. Din subtitrările finale poți descărca și un **XML pentru
+  Premiere** (videoul pe V1, sunetul pe A1, un marker pe fiecare subtitrare).
 - **Efecte și titluri** — flash, zoom punch-in și titlu animat, puse pe bătaie și
   randate cu HyperFrames (HTML → MP4); proiectul HyperFrames generat rămâne
   editabil. `framaflux effects <plan.json>`, `framaflux render <plan.json> --effects`
@@ -107,7 +111,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 160 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 163 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea

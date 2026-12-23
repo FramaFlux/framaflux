@@ -57,13 +57,19 @@ from ..final import (
 )
 from ..fonts import DEFAULT_FONT, list_fonts
 from ..plan import build_plan, slugify
-from ..premiere import build_fcp7_xml
+from ..premiere import build_fcp7_xml, build_final_fcp7_xml, probe_clip_audio
 from ..render import ffmpeg_filter_path, render_final_video, render_plan
 from ..report import build_plan_report
 from ..scan import VIDEO_EXTENSIONS, probe_clip, scan_folder, write_json
 from ..style import apply_style_to_config, learn_model, load_library, save_library
 from ..subtitles import DEFAULT_STYLE as DEFAULT_SUBTITLE_STYLE
-from ..subtitles import build_subtitles, edit_cues, prepare_style, write_subtitle_bundle
+from ..subtitles import (
+    build_subtitles,
+    edit_cues,
+    prepare_style,
+    regroup_cues,
+    write_subtitle_bundle,
+)
 from ..transcribe import DEFAULT_LANGUAGE as DEFAULT_TRANSCRIBE_LANGUAGE
 from ..transcribe import DEFAULT_MODEL as DEFAULT_TRANSCRIBE_MODEL
 from ..transcribe import LANGUAGES, MODELS, normalize_language
@@ -2192,6 +2198,73 @@ def create_app(
             )
         return Response(content=proc.stdout, media_type="image/png")
 
+    def _rewrite_final_captions(
+        project_id: str,
+        project: dict[str, Any],
+        cues: list[dict[str, Any]],
+        style: dict[str, Any],
+        *,
+        edited: bool = False,
+        regrouped: bool = False,
+    ) -> dict[str, Any]:
+        """Write ASS/SRT/JSON for new captions and mark the burned MP4 stale."""
+        video = project.get("video") or {}
+        subs = project.get("subtitles") or {}
+        stats = dict(subs.get("stats") or {})
+        stats.update(
+            {
+                "cues": len(cues),
+                "words": sum(len(cue.get("words") or []) for cue in cues),
+                "font": style.get("font"),
+                "highlight_mode": style.get("highlight_mode"),
+            }
+        )
+        if edited:
+            stats["edited"] = True
+        if regrouped:
+            stats["regrouped"] = True
+        outputs = project.get("outputs") or {}
+        try:
+            write_subtitle_bundle(
+                final_store.project_dir(project_id) / "subtitrari",
+                cues,
+                style,
+                name=str(outputs.get("label") or project.get("name") or "final"),
+                width=int(video.get("width") or 1920),
+                height=int(video.get("height") or 1080),
+                fps=round(float(video.get("fps") or 30)) or 30,
+                source="manual" if edited else "regrouped",
+                model=str(stats.get("model") or ""),
+                language=str(stats.get("language") or ""),
+                stats=stats,
+                warnings=[],
+            )
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        def mutate(state: dict[str, Any]) -> dict[str, Any]:
+            current = state.get("subtitles") or {}
+            update: dict[str, Any] = {
+                "cues": cues,
+                "cues_total": len(cues),
+                "style": style,
+                "stats": stats,
+                "stale": False,
+                "updated_at": _now(),
+            }
+            if edited:
+                update["edited_at"] = _now()
+            if regrouped:
+                update["regrouped_at"] = _now()
+            current.update(update)
+            state["subtitles"] = current
+            render_state = state.get("render")
+            if isinstance(render_state, dict) and render_state.get("status") == "done":
+                render_state["stale"] = True
+            return state
+
+        return _final_public(final_store.update(project_id, mutate))
+
     @app.patch("/api/final/projects/{project_id}/subtitles")
     def edit_final_subtitles(project_id: str, payload: FinalCuesRequest) -> dict[str, Any]:
         """Rewrite ASS/SRT/JSON from manually corrected text and timings."""
@@ -2222,55 +2295,23 @@ def create_app(
             )
         except FramaFluxError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        stats = dict(subs.get("stats") or {})
-        stats.update(
-            {
-                "cues": len(cues),
-                "words": sum(len(cue.get("words") or []) for cue in cues),
-                "edited": True,
-                "font": style.get("font"),
-                "highlight_mode": style.get("highlight_mode"),
-            }
-        )
-        outputs = project.get("outputs") or {}
-        try:
-            write_subtitle_bundle(
-                final_store.project_dir(project_id) / "subtitrari",
-                cues,
-                style,
-                name=str(outputs.get("label") or project.get("name") or "final"),
-                width=int(video.get("width") or 1920),
-                height=int(video.get("height") or 1080),
-                fps=round(float(video.get("fps") or 30)) or 30,
-                source="manual",
-                model=str(stats.get("model") or ""),
-                language=str(stats.get("language") or ""),
-                stats=stats,
-                warnings=[],
-            )
-        except FramaFluxError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _rewrite_final_captions(project_id, project, cues, style, edited=True)
 
-        def mutate(state: dict[str, Any]) -> dict[str, Any]:
-            current = state.get("subtitles") or {}
-            current.update(
-                {
-                    "cues": cues,
-                    "cues_total": len(cues),
-                    "style": style,
-                    "stats": stats,
-                    "stale": False,
-                    "edited_at": _now(),
-                    "updated_at": _now(),
-                }
+    @app.post("/api/final/projects/{project_id}/subtitles/regroup")
+    def regroup_final_subtitles(project_id: str) -> dict[str, Any]:
+        """Re-split saved captions after sentence ends, keeping word timings."""
+        project = final_store.read(project_id)
+        _final_not_busy(project)
+        subs = project.get("subtitles") or {}
+        if subs.get("status") != "done":
+            raise HTTPException(
+                status_code=409, detail="Generează întâi subtitrările, apoi reîmparte-le."
             )
-            state["subtitles"] = current
-            render_state = state.get("render")
-            if isinstance(render_state, dict) and render_state.get("status") == "done":
-                render_state["stale"] = True
-            return state
-
-        return _final_public(final_store.update(project_id, mutate))
+        style = subs.get("style") or {}
+        cues = regroup_cues(subs.get("cues") or [], style)
+        if not cues:
+            raise HTTPException(status_code=422, detail="Nu am ce reîmpărți pe propoziții.")
+        return _rewrite_final_captions(project_id, project, cues, style, regrouped=True)
 
     @app.post("/api/final/projects/{project_id}/transcribe")
     def transcribe_final_project(
@@ -2463,6 +2504,36 @@ def create_app(
     @app.get("/api/final/projects/{project_id}/subtitles.json")
     def final_subtitles_json(project_id: str) -> Response:
         return _final_subtitle_response(project_id, "json", "application/json; charset=utf-8")
+
+    @app.get("/api/final/projects/{project_id}/premiere.xml")
+    def final_premiere_xml(project_id: str) -> Response:
+        """FCP7 XML of the final video with one marker per subtitle cue."""
+        project = final_store.read(project_id)
+        video = project.get("video") or {}
+        source = Path(str(video.get("path") or ""))
+        if not source.is_file():
+            raise HTTPException(status_code=404, detail="Videoul sursă nu mai este disponibil.")
+        subs = project.get("subtitles") or {}
+        cues = subs.get("cues") or []
+        try:
+            xml_text = build_final_fcp7_xml(
+                source,
+                name=str(project.get("name") or source.stem),
+                width=int(video.get("width") or 1920),
+                height=int(video.get("height") or 1080),
+                fps=round(float(video.get("fps") or 30)) or 30,
+                duration=float(video.get("duration") or 0),
+                cues=cues,
+                audio_info=probe_clip_audio(source),
+            )
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        name = slugify(str(project.get("name") or source.stem)) + ".xml"
+        return Response(
+            content=xml_text,
+            media_type="application/xml; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/api/final/projects/{project_id}/text.txt")
     def final_text_txt(project_id: str) -> Response:

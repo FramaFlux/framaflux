@@ -578,6 +578,126 @@ def build_fcp7_xml(
     return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n' + body + "\n"
 
 
+def build_final_fcp7_xml(
+    video: str | Path,
+    *,
+    name: str | None = None,
+    width: int = 1920,
+    height: int = 1080,
+    fps: int = 30,
+    duration: float | None = None,
+    cues: list[dict[str, Any]] | None = None,
+    audio_info: AudioInfo | None = None,
+) -> str:
+    """FCP7 XML for an already edited final video, with a marker per caption.
+
+    Premiere imports it as a sequence with the final video on V1, its sound on
+    A1 and every subtitle cue as a ranged sequence marker (the caption text is
+    the marker name), so the user can refine the edit in Premiere and still see
+    exactly where each subtitle goes.
+    """
+    source = Path(video)
+    if not source.is_file():
+        raise FramaFluxError(f"Videoul final nu există: {source}")
+    try:
+        fps = round(float(fps)) or 30
+        width = int(width)
+        height = int(height)
+    except (TypeError, ValueError) as exc:
+        raise FramaFluxError(f"Date video invalide pentru exportul Premiere: {exc}") from exc
+    if fps <= 0 or width <= 0 or height <= 0:
+        raise FramaFluxError("Dimensiunile și fps-ul trebuie să fie pozitive.")
+    seconds = float(duration or 0.0)
+    if seconds <= 0 and cues:
+        seconds = max(float(cue.get("end") or 0.0) for cue in cues)
+    if seconds <= 0:
+        raise FramaFluxError("Nu pot determina durata videoului final pentru exportul Premiere.")
+    total_frames = max(1, _frames(seconds, fps))
+    label = name or source.stem
+
+    xmeml = ET.Element("xmeml", {"version": "4"})
+    sequence = _add(xmeml, "sequence", id="sequence-1")
+    sequence_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"framaflux:final:{label}:{total_frames}")
+    _add(sequence, "uuid", str(sequence_uuid).upper())
+    _add(sequence, "duration", total_frames)
+    _add_rate(sequence, fps)
+    _add(sequence, "name", label)
+
+    media = _add(sequence, "media")
+    video_el = _add(media, "video")
+    video_format = _add(video_el, "format")
+    _add_video_samplecharacteristics(video_format, width, height, fps)
+    video_track = _add(video_el, "track")
+    _add_track_flags(video_track)
+    video_item = _add(video_track, "clipitem", id="clipitem-v-1")
+    _add(video_item, "name", source.name)
+    _add(video_item, "enabled", "TRUE")
+    _add(video_item, "duration", total_frames)
+    _add_rate(video_item, fps)
+    _add(video_item, "start", 0)
+    _add(video_item, "end", total_frames)
+    _add(video_item, "in", 0)
+    _add(video_item, "out", total_frames)
+    _add(video_item, "alphatype", "none")
+    video_file = _add(video_item, "file", id="file-1")
+    _add(video_file, "name", source.name)
+    _add(video_file, "pathurl", path_url(source))
+    _add_rate(video_file, fps)
+    _add(video_file, "duration", total_frames)
+    _add_timecode(video_file, fps)
+    file_media = _add(video_file, "media")
+    file_video = _add(file_media, "video")
+    _add_video_samplecharacteristics(file_video, width, height, fps)
+    if audio_info is not None:
+        file_audio = _add(file_media, "audio")
+        _add_audio_samplecharacteristics(file_audio, audio_info.sample_rate)
+        _add(file_audio, "channelcount", audio_info.channels)
+    source_track = _add(video_item, "sourcetrack")
+    _add(source_track, "mediatype", "video")
+    _add(source_track, "trackindex", 1)
+
+    if audio_info is not None:
+        audio_el = _add(media, "audio")
+        _add(audio_el, "numOutputChannels", 2)
+        audio_format = _add(audio_el, "format")
+        _add_audio_samplecharacteristics(audio_format)
+        audio_track = _add(audio_el, "track")
+        _add_track_flags(audio_track)
+        audio_item = _add(audio_track, "clipitem", id="clipitem-a-1")
+        _add(audio_item, "name", source.name)
+        _add(audio_item, "enabled", "TRUE")
+        _add(audio_item, "duration", total_frames)
+        _add_rate(audio_item, fps)
+        _add(audio_item, "start", 0)
+        _add(audio_item, "end", total_frames)
+        _add(audio_item, "in", 0)
+        _add(audio_item, "out", total_frames)
+        _add(audio_item, "file", id="file-1")
+        audio_source_track = _add(audio_item, "sourcetrack")
+        _add(audio_source_track, "mediatype", "audio")
+        _add(audio_source_track, "trackindex", 1)
+
+    _add_timecode(sequence, fps)
+    for cue in cues or []:
+        start_frame = max(0, _frames(float(cue.get("start") or 0.0), fps))
+        end_frame = max(start_frame + 1, _frames(float(cue.get("end") or 0.0), fps))
+        marker = _add(sequence, "marker")
+        text = " ".join(str(cue.get("text") or "").split())
+        _add(marker, "name", text[:80] or "Subtitrare")
+        _add(
+            marker,
+            "comment",
+            f"Subtitrare {float(cue.get('start') or 0):.2f}–{float(cue.get('end') or 0):.2f} s",
+        )
+        _add(marker, "in", start_frame)
+        _add(marker, "out", end_frame)
+        _add(marker, "pproColor", MARKER_COLOR_DEFAULT)
+
+    ET.indent(xmeml, space="  ")
+    body = ET.tostring(xmeml, encoding="unicode", short_empty_elements=True)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n' + body + "\n"
+
+
 def default_premiere_path(plan: dict[str, Any]) -> Path:
     slug = (plan.get("project") or {}).get("slug") or "montaj"
     return Path("output") / f"{slug}_premiere.xml"

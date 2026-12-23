@@ -421,6 +421,12 @@ framaflux/
 
 24. ~~Restilizare fără pierderea corecturilor: `PATCH .../subtitles` cu `style` rescrie ASS/SRT/JSON peste captions-urile corectate, butonul „Aplică stilul pe subtitrarea salvată" apare când stilul diferă, arderea nu mai e blocată.~~ ✅ Poți schimba fontul/culorile fără să regenerezi și fără să pierzi textul corectat.
 
+25. ~~Export Premiere pentru videoul final: `build_final_fcp7_xml` (V1 video, A1 sunet, marker pe fiecare subtitrare) + `GET /api/final/projects/{id}/premiere.xml` + link în Studio; test nou.~~ ✅
+
+26. ~~Regulă de alineat: un punct (sau `!`/`?`) închide captionul, următorul cuvânt începe rândul nou (probabil alt vorbitor); test nou.~~ ✅
+
+27. ~~Reîmpărțire pe propoziții pentru subtitrările deja făcute: `POST .../subtitles/regroup`, helper comun `_rewrite_final_captions` cu editarea manuală, buton în editor; test nou.~~ ✅ Regula se aplică și pe captions-urile vechi, fără să piardă corecturile.
+
 ---
 
 ## 16. Glosar
