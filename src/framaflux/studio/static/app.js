@@ -1906,9 +1906,9 @@
 
   const cueRowHtml = (cue, index) => `
     <div class="cue-row" data-cue>
-      <input class="cue-time" type="number" min="0" step="0.01" value="${Number(cue.start || 0).toFixed(2)}" data-field="start" aria-label="Început rând ${index + 1}" />
+      <input class="cue-time" type="number" min="0" step="0.001" value="${Number(cue.start || 0).toFixed(3)}" data-field="start" aria-label="Început rând ${index + 1}" />
       <span class="cue-arrow" aria-hidden="true">→</span>
-      <input class="cue-time" type="number" min="0" step="0.01" value="${Number(cue.end || 0).toFixed(2)}" data-field="end" aria-label="Sfârșit rând ${index + 1}" />
+      <input class="cue-time" type="number" min="0" step="0.001" value="${Number(cue.end || 0).toFixed(3)}" data-field="end" aria-label="Sfârșit rând ${index + 1}" />
       <input class="cue-text" type="text" value="${escapeHtml(cue.text || "")}" data-field="text" aria-label="Text rând ${index + 1}" />
       <button class="cue-remove" type="button" data-remove title="Șterge rândul" aria-label="Șterge rândul">✕</button>
     </div>`;
