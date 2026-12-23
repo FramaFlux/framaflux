@@ -403,6 +403,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class PinRequest(BaseModel):
+    """Keep a project at the top of the Recente list (or release it)."""
+
+    pinned: bool = True
+
+
 class ProjectStore:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -454,9 +460,11 @@ class ProjectStore:
                     "duration": timeline.get("duration"),
                     "bpm": (plan.get("diagnostics") or {}).get("bpm"),
                     "has_video": bool((project.get("result") or {}).get("output")),
+                    "pinned": bool(project.get("pinned")),
                 }
             )
         items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        items.sort(key=lambda item: not item.get("pinned"))  # stable: pinned first, newest first
         return items[:30]
 
     def create(self, source: dict[str, Any], settings: PlanSettings) -> dict[str, Any]:
@@ -563,9 +571,11 @@ class FinalStore:
                     "source_mode": project.get("source_mode"),
                     "has_subtitles": bool((project.get("subtitles") or {}).get("stats")),
                     "has_video": bool(((project.get("render") or {}).get("result") or {}).get("output")),
+                    "pinned": bool(project.get("pinned")),
                 }
             )
         items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        items.sort(key=lambda item: not item.get("pinned"))  # stable: pinned first, newest first
         return items[:30]
 
     def recover_stale(self) -> None:
@@ -1285,6 +1295,13 @@ def create_app(
     @app.get("/api/projects/{project_id}")
     def get_project(project_id: str) -> dict[str, Any]:
         return _public_project(store.read(project_id))
+
+    @app.put("/api/projects/{project_id}/pin")
+    def pin_project(project_id: str, payload: PinRequest) -> dict[str, Any]:
+        project = store.read(project_id)
+        project["pinned"] = payload.pinned
+        store.write(project)
+        return {"id": project_id, "pinned": payload.pinned}
 
     @app.delete("/api/projects/{project_id}")
     def delete_project(project_id: str) -> dict[str, Any]:
@@ -2093,6 +2110,15 @@ def create_app(
     @app.get("/api/final/projects/{project_id}")
     def get_final_project(project_id: str) -> dict[str, Any]:
         return _final_public(final_store.read(project_id))
+
+    @app.put("/api/final/projects/{project_id}/pin")
+    def pin_final_project(project_id: str, payload: PinRequest) -> dict[str, Any]:
+        def mutate(state: dict[str, Any]) -> dict[str, Any]:
+            state["pinned"] = payload.pinned
+            return state
+
+        final_store.update(project_id, mutate)
+        return {"id": project_id, "pinned": payload.pinned}
 
     @app.delete("/api/final/projects/{project_id}")
     def delete_final_project(project_id: str) -> dict[str, Any]:

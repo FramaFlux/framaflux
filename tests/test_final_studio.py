@@ -707,3 +707,19 @@ def test_final_project_can_be_deleted(final_studio) -> None:
     assert not project_dir.exists()
     assert client.get(f"/api/final/projects/{project_id}").status_code == 404
     assert source.read_bytes() == b"source-video-bytes"
+
+
+def test_final_projects_can_be_pinned(final_studio) -> None:
+    client, tmp_path, _ = final_studio
+    source = tmp_path / "final.mp4"
+    source.write_bytes(b"x")
+    created = client.post("/api/final/projects", json={"video": str(source)})
+    assert created.status_code == 200, created.text
+    project_id = created.json()["id"]
+    pinned = client.put(f"/api/final/projects/{project_id}/pin", json={"pinned": True})
+    assert pinned.status_code == 200
+    assert pinned.json() == {"id": project_id, "pinned": True}
+    listed = client.get("/api/final/projects").json()["projects"]
+    assert listed[0]["id"] == project_id and listed[0]["pinned"] is True
+    client.put(f"/api/final/projects/{project_id}/pin", json={"pinned": False})
+    assert client.get("/api/final/projects").json()["projects"][0]["pinned"] is False

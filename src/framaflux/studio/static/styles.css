@@ -337,20 +337,21 @@ body {
 
 .recent-row { display: flex; align-items: stretch; gap: 2px; }
 .recent-row .recent-item { min-width: 0; }
+.recent-row.is-pinned .recent-item { border-color: var(--line-soft); background: rgba(212, 175, 55, 0.05); }
+.recent-pin,
 .recent-delete {
   flex: none;
-  width: 26px;
+  width: 24px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
   color: var(--muted-2);
   font-size: 11px;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s, border-color 0.15s;
+  transition: color 0.15s, border-color 0.15s;
 }
-.recent-row:hover .recent-delete,
-.recent-delete:focus-visible { opacity: 1; }
+.recent-pin:hover { color: var(--gold); border-color: var(--line); }
+.recent-pin.is-pinned { color: var(--gold); }
 .recent-delete:hover { color: #E5484D; border-color: rgba(229, 72, 77, 0.45); }
 
 .rail-empty { margin: 0; font-size: 12px; color: var(--muted-2); }

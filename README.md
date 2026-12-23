@@ -114,7 +114,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 163 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 165 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -168,7 +168,8 @@ două fluxuri alese din bara de sus:
 
 Totul rulează pe calculatorul tău; clipurile nu pleacă nicăieri în modul local.
 Setările alese în formulare rămân salvate la refresh (localStorage), iar proiectele
-generate pot fi șterse din lista **Recente** (rămân doar cele bune). Stilul de
+generate pot fi șterse din lista **Recente** (rămân doar cele bune) sau fixate
+sus cu ★, ca proiectul reușit să fie mereu primul. Stilul de
 subtitrare ales (font, culori, majuscule, poziție) poate fi salvat ca implicit
 pentru proiect („Salvează ca stil implicit"), iar planul arată explicit ce model
 de stil a folosit.

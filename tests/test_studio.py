@@ -1134,3 +1134,31 @@ def test_subtitle_default_style_endpoint(
 
     bad = client.put("/api/style/subtitle", json={"style": {"color": "albastru"}})
     assert bad.status_code == 422
+
+
+def test_projects_can_be_pinned_to_the_top(client: TestClient, tmp_path: Path) -> None:
+    folder, music = _make_sources(tmp_path)
+    ids = []
+    for name in ("Primul", "Al doilea"):
+        created = client.post(
+            "/api/projects/local",
+            json={
+                "folder": str(folder),
+                "music": str(music),
+                "settings": {**SETTINGS, "name": name},
+            },
+        )
+        assert created.status_code == 200, created.text
+        ids.append(created.json()["id"])
+    assert all(p["pinned"] is False for p in client.get("/api/projects").json()["projects"])
+
+    pinned = client.put(f"/api/projects/{ids[0]}/pin", json={"pinned": True})
+    assert pinned.status_code == 200
+    assert pinned.json() == {"id": ids[0], "pinned": True}
+    listed = client.get("/api/projects").json()["projects"]
+    assert listed[0]["id"] == ids[0] and listed[0]["pinned"] is True
+
+    released = client.put(f"/api/projects/{ids[0]}/pin", json={"pinned": False})
+    assert released.json()["pinned"] is False
+    assert all(p["pinned"] is False for p in client.get("/api/projects").json()["projects"])
+    assert client.put("/api/projects/missing/pin", json={"pinned": True}).status_code == 404

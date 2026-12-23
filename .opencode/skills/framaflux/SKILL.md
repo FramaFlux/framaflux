@@ -95,6 +95,8 @@ pipeline through a REST API (`/api/health`, `/api/defaults`, `/api/fonts`,
 `POST /api/auth/register|login`, `GET /api/auth/me`, `POST /api/auth/logout`,
 `GET /api/queue`, `DELETE /api/projects/{id}`, `DELETE /api/final/projects/{id}`
 (remove a project and its generated files; refused with 409 while a job runs),
+`PUT /api/projects/{id}/pin` and `PUT /api/final/projects/{id}/pin`
+(`{"pinned": true|false}` keeps the good project at the top of Recente),
 `GET /api/style`, `PUT /api/style/subtitle` (remember the chosen subtitle
 style - font, colours, uppercase, position - in `style/profile.json` so every
 final form starts from it; the plan view says which model/style was used)

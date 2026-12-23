@@ -395,12 +395,14 @@
           const meta = [fmtDate(project.created_at), project.duration ? fmtDur(project.duration) : ""]
             .filter(Boolean)
             .join(" · ");
+          const pinned = Boolean(project.pinned);
           return `
-            <div class="recent-row">
+            <div class="recent-row${pinned ? " is-pinned" : ""}">
               <button class="recent-item" type="button" data-project="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}">
                 <strong>${escapeHtml(project.name || "Proiect")}${isFinal ? '<span class="recent-kind">video final</span>' : ""}</strong>
                 <small>${escapeHtml(meta)} <span class="recent-state">· ${escapeHtml(stateLabel)}</span></small>
               </button>
+              <button class="recent-pin${pinned ? " is-pinned" : ""}" type="button" data-pin="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}" data-pinned="${pinned ? "true" : "false"}" title="${pinned ? "Scoate din fixate" : "Fixează proiectul sus"}" aria-label="${pinned ? "Scoate din fixate" : "Fixează proiectul"} ${escapeHtml(project.name || "")}">${pinned ? "★" : "☆"}</button>
               <button class="recent-delete" type="button" data-delete="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}" title="Șterge proiectul" aria-label="Șterge proiectul ${escapeHtml(project.name || "")}">✕</button>
             </div>`;
         })
@@ -2531,6 +2533,20 @@
     }
   };
 
+  const togglePin = async (id, kind, pinned) => {
+    try {
+      await api(`/api/${kind === "final" ? "final/" : ""}projects/${encodeURIComponent(id)}/pin`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinned }),
+      });
+      toast(pinned ? "Proiect fixat sus." : "Proiect scos din fixate.");
+      loadProjects();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+
   const deleteRecent = async (id, kind) => {
     const isFinal = kind === "final";
     const label = isFinal ? "proiectul „video final”" : "proiectul";
@@ -2655,6 +2671,11 @@
       }
     });
     $("#recentProjects").addEventListener("click", (event) => {
+      const pin = event.target.closest("[data-pin]");
+      if (pin) {
+        togglePin(pin.dataset.pin, pin.dataset.kind, pin.dataset.pinned !== "true");
+        return;
+      }
       const remove = event.target.closest("[data-delete]");
       if (remove) {
         deleteRecent(remove.dataset.delete, remove.dataset.kind);

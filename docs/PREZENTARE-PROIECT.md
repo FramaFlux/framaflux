@@ -429,6 +429,8 @@ framaflux/
 
 28. ~~Pachet Premiere: `GET /api/final/projects/{id}/premiere.zip` cu XML, captions ASS/SRT/JSON, MP4 final și instrucțiuni, link în Studio.~~ ✅ Un singur fișier duce totul în Premiere, pe orice calculator.
 
+29. ~~Recente organizate: fixare ★ pe proiectele reușite (apar primele, persistă în proiect) + ștergere ✕ vizibilă permanent; 2 teste noi.~~ ✅ Alegi proiectul final bun și dispare haosul din listă.
+
 ---
 
 ## 16. Glosar
