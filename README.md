@@ -49,6 +49,8 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 - **Și de pe telefon** — pornești `framaflux studio --host 0.0.0.0` pe calculator
   și deschizi adresa din rețeaua locală pe telefon (aceeași rețea Wi-Fi); încărcarea
   clipurilor și piesei merge din browserul mobil, iar interfața e responsive.
+  De departe: Tailscale sau un server propriu (`Dockerfile` +
+  `docker-compose.yml` incluse) - vezi [docs/DEPLOY.md](docs/DEPLOY.md).
 - **Selecție dintr-un folder mare** — câmpul **Clipuri folosite** din Studio (sau
   `framaflux plan --clips 65`, respectiv `target_clips` în config) păstrează din
   132 de cadre doar cele mai potrivite 60–70, în ordinea filmării; restul sunt

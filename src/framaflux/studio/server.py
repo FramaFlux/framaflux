@@ -2726,11 +2726,16 @@ def run_studio(
     print(f"FramaFlux Studio: {url}")
     if host in ("0.0.0.0", "::"):
         try:
-            lan_ip = socket.gethostbyname(socket.gethostname())
+            lan_ips = socket.gethostbyname_ex(socket.gethostname())[2]
         except OSError:
-            lan_ip = None
-        if lan_ip:
-            print(f"De pe telefon (aceeași rețea Wi-Fi): http://{lan_ip}:{port}/")
+            lan_ips = []
+        lan_ips = [ip for ip in dict.fromkeys(lan_ips) if not ip.startswith("127.")]
+        if lan_ips:
+            print("De pe telefon (aceeași rețea Wi-Fi):")
+            for ip in lan_ips:
+                print(f"  http://{ip}:{port}/")
+        else:
+            print("De pe telefon: folosește adresa IPv4 a calculatorului din aceeași rețea.")
     if mode == "cloud":
         print(
             "Mod cloud: conturi, upload și coadă de randare. "

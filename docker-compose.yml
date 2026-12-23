@@ -1,0 +1,20 @@
+# FramaFlux Studio for a server (framaflux.ro or your own VPS/NAS).
+#   docker compose up -d --build
+# Then open http://<server>:8765/ and create an account.
+services:
+  framaflux:
+    build: .
+    container_name: framaflux
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      FRAMAFLUX_STUDIO_MODE: cloud
+      FRAMAFLUX_STUDIO_DATA: /app/studio_data
+      FRAMAFLUX_CLOUD_RENDER_SLOTS: "1"
+      FRAMAFLUX_MAX_UPLOAD_MB: "4096"
+    volumes:
+      # Projects, uploads, accounts and the learned style survive rebuilds.
+      - ./studio_data:/app/studio_data
+      # Optional: local media the server may read (not needed in cloud mode).
+      - ./media:/app/media
