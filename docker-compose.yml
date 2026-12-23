@@ -18,3 +18,5 @@ services:
       - ./studio_data:/app/studio_data
       # Optional: local media the server may read (not needed in cloud mode).
       - ./media:/app/media
+      # The learned style is written here when the server learns a model video.
+      - ./style:/app/style

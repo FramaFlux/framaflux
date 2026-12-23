@@ -1,0 +1,25 @@
+# HTTPS automat (Let's Encrypt) în fața FramaFlux Studio.
+# DOMAIN se dă din docker-compose.prod.yml (implicit: un subdomeniu).
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	# Upload-uri mari (clipuri 4K + piesa): limita implicită a serverului e mare,
+	# dar o declarăm explicit ca să nu surprindă proxy-ul.
+	request_body {
+		max_size 4GB
+	}
+
+	# Interfața și API-ul (inclusiv descărcările și stream-ul video).
+	reverse_proxy framaflux:8765 {
+		# Încărcări/descărcări lungi (randări mari) nu trebuie tăiate.
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+
+	header {
+		# Nu indexa aplicația în motoare de căutare.
+		X-Robots-Tag "noindex, nofollow"
+	}
+}

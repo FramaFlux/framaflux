@@ -59,10 +59,44 @@ acel folder.
 > `docker-compose.yml` nu au fost rulate local. Pe server, `docker compose up`
 > construiește imaginea cu FFmpeg inclus.
 
-## C. Ce alegi
+## C. Domeniul tău: fujestudio.ro pe VPS la Hostinger
+
+Da, îl putem folosi. Recomandarea: **un subdomeniu** (ex. `montaj.fujestudio.ro`),
+ca să nu oprești site-ul care rulează deja pe `www.fujestudio.ro`.
+
+1. **Ia datele serverului**: panoul Hostinger → VPS → IP, utilizator (`root`) și
+   parola / cheia SSH.
+2. **DNS**: Hostinger → Domenii → `fujestudio.ro` → DNS → adaugă un record
+   `A` pentru `montaj` către IP-ul VPS-ului. (Doar dacă ai ales subdomeniu.)
+3. **Conectează-te**: `ssh root@<ip-vps>`
+4. **Docker pe server** (o singură dată):
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   ```
+5. **Deschide porturile 80 și 443** (dacă serverul are firewall):
+   ```bash
+   ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
+   ```
+6. **Adu proiectul și pornește-l**:
+   ```bash
+   git clone https://github.com/FramaFlux/framaflux.git /opt/framaflux
+   cd /opt/framaflux
+   DOMAIN=montaj.fujestudio.ro docker compose -f docker-compose.prod.yml up -d --build
+   ```
+7. Deschide `https://montaj.fujestudio.ro/` → creează cont → încarcă clipurile
+   din telefon → plan → randare. Caddy ia certificatul HTTPS automat.
+
+Observații:
+- Pe `www.fujestudio.ro` rulează deja ceva: dacă vrei FramaFlux chiar acolo, oprește
+  întâi site-ul existent (Caddy nu poate lua porturile 80/443 ocupate). Subdomeniul evită problema.
+- Un VPS mic (2 vCPU / 4 GB) merge pentru montaje scurte; pentru 4K sunt bune 4+ vCPU și 8 GB RAM.
+- Backup: `tar czf backup.tgz studio_data style` (conturi, proiecte, stilul învățat).
+- Pe server randarea e în coadă, un job odată (`FRAMAFLUX_CLOUD_RENDER_SLOTS`).
+
+## D. Ce alegi
 
 | Situație | Varianta |
 |---|---|
 | Ești lângă calculator | A (rețea locală) |
 | Ești plecat, dar calculatorul e pornit | B1 (Tailscale) |
-| Vrei acces oricând, de pe orice dispozitiv | B2 (server) |
+| Vrei acces oricând, de pe orice dispozitiv | B2 / C (server cu domeniu) |

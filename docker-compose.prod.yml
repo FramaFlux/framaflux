@@ -1,0 +1,48 @@
+# Producție: FramaFlux Studio + Caddy (HTTPS automat) pe domeniul tău.
+#
+#   DOMAIN=montaj.fujestudio.ro docker compose -f docker-compose.prod.yml up -d --build
+#
+# DNS: un A record pentru subdomeniu către IP-ul VPS-ului (panoul Hostinger).
+# Porturile 80 și 443 trebuie să fie libere pe server (sau Caddy trebuie integrat
+# în ce rulează deja acolo).
+services:
+  framaflux:
+    build: .
+    container_name: framaflux
+    restart: unless-stopped
+    environment:
+      FRAMAFLUX_STUDIO_MODE: cloud
+      FRAMAFLUX_STUDIO_DATA: /app/studio_data
+      FRAMAFLUX_CLOUD_RENDER_SLOTS: "1"
+      FRAMAFLUX_MAX_UPLOAD_MB: "4096"
+    volumes:
+      # Conturi, proiecte, upload-uri și stilul învățat (persistă la rebuild).
+      - ./studio_data:/app/studio_data
+      # Video-urile și piesele pe care serverul le poate citi.
+      - ./media:/app/media
+      # Stilul învățat se scrie aici când serverul învață un video model.
+      - ./style:/app/style
+    expose:
+      - "8765"
+    # Randarea ține CPU-ul ocupat: un slot implicit, fără port public direct.
+
+  caddy:
+    image: caddy:2
+    container_name: framaflux-caddy
+    restart: unless-stopped
+    depends_on:
+      - framaflux
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-montaj.fujestudio.ro}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

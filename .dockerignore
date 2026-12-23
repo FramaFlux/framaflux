@@ -5,7 +5,6 @@ media
 output
 renders
 studio_data
-style
 docs/screenshots
 *.mp4
 *.mov

@@ -511,7 +511,11 @@ framaflux/
 ├─ .opencode/skills/       # skill-uri locale proiectului
 ├─ .opencode/commands/     # comenzile din chat (/montaj, /planifica, /randeaza, /subtitrari, /efecte, /premiere, /verifica)
 ├─ assets/                 # banner și identitate vizuală
-├─ docs/                   # prezentare, brand, decizii, backlog, landing page
+├─ deploy/                 # Caddyfile pentru HTTPS pe server
+├─ Dockerfile              # imaginea serverului (FFmpeg inclus)
+├─ docker-compose.yml      # rulare locală/server simplu
+├─ docker-compose.prod.yml # server + Caddy (HTTPS) pe domeniu
+├─ docs/                   # prezentare, brand, decizii, backlog, deploy, landing page
 ├─ style/                  # stilul învățat din video-urile model (profile.json)
 ├─ tests/                  # teste unitare, integrare pipeline + Studio API
 ├─ config.example.json     # default-uri editabile
