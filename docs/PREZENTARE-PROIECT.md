@@ -87,8 +87,8 @@ ca lumină.
 - Flux „video final” după Premiere: montajul curat se editează în Premiere Pro 2019, apoi FramaFlux transcrie local un draft `.txt` editabil (opțional), aliniază textul corectat de utilizator pe voce cuvânt cu cuvânt și arde subtitrările într-un MP4 nou (`<nume> final_subtitrari.mp4`), fără a modifica videoul sursă. Pașii sunt opționali; transcriitorul local (`framaflux transcribe`) poate fi folosit și separat, pe orice video/audio.
 
 ### 4.2. În scope — etape ulterioare
-- Efecte și tranziții: flash pe bătaie, zoom punch-in, shake, titluri.
-- Reframing inteligent pentru vertical 9:16 (formatul și stilul din Reels sunt gata).
+- Reframing inteligent pentru vertical 9:16 (formatul, stilul din Reels și efectele pe bătaie sunt gata).
+- Voce (TTS) pentru voiceover: local (Kokoro/Piper) sau Edge TTS.
 - Descărcare de B-roll/muzică cu yt-dlp (opțional).
 - Integrare MCP cu Premiere, dacă se face upgrade la 2020+.
 - Publicarea ca serviciu online pe `framaflux.ro`: găzduirea, HTTPS și deploy-ul modului `cloud` deja implementat (conturi, upload, coadă de randare).
@@ -235,7 +235,7 @@ ca lumină.
 | **E4. Subtitrări** ✅ | Whisper cu timp pe cuvânt + catalog fonturi cu diacritice + ASS karaoke/SRT/JSON + burn-in (`framaflux transcribe`, `framaflux subtitles`, `framaflux final`, `framaflux burn`, `framaflux fonts`, `framaflux render --subtitles`, card Studio „Subtitrări după voce” + fluxul Studio „Video final” cu 3 pași opționali + API) | Transcriere locală cu fallback CPU și model implicit `medium`; font ales de utilizator verificat pentru `ă â î ș ț`; culoare de bază + culoare separată pentru cuvântul rostit (3 moduri: karaoke clasic, umplere lină, doar cuvântul activ); ASS ars corect în MP4; pe materialul real „Colindători SC 96”: 2 captions în 2/40 segmente cu vorbire, randare cu subtitrări verificată; pe fluxul „video final”: draft `.txt` editabil, text corectat aliniat 9/9 cuvinte pe voce și MP4 nou `… final_subtitrari.mp4` cu sursa identică bit-cu-bit (probat pe clip audio-video sintetic; videoul real `colindatori-sc-96 final` nu era disponibil local) | 1 sesiune |
 | **E5. Efecte** ✅ | 3 efecte parametrizabile cu HyperFrames | Flash, zoom, titlu — aplicabile pe bătaie (grid-ul planului, cap pe număr, titlu ancorat pe bătaie) | 1–2 sesiuni |
 | **E6. Cloud framaflux.ro** ✅ (local) | Conturi, upload, coadă de randare pe server, același frontend + API în mod `cloud` | Conturi + sesiuni, izolare pe cont, coadă FIFO persistentă — implementate și testate; publicarea pe domeniu rămâne de făcut | După E2–E5 |
-| **E7. Opțional** | Vertical 9:16, yt-dlp, MCP Premiere | Funcțional, documentat | După E5 |
+| **E7. Opțional** | Reframing 9:16, TTS, yt-dlp, MCP Premiere | Funcțional, documentat | După E5 |
 
 > Estimările sunt orientative și depind de calitatea clipurilor, de piesa aleasă și de numărul de ajustări.
 
