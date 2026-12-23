@@ -394,3 +394,19 @@ def test_final_video_xml_has_clip_audio_and_caption_markers(tmp_path: Path) -> N
         build_final_fcp7_xml(video)
     with pytest.raises(FramaFluxError, match="Stratul"):
         build_final_fcp7_xml(video, duration=1.0, overlay=tmp_path / "missing.mov")
+
+
+def test_plan_xml_with_subtitle_overlay(tmp_path: Path) -> None:
+    plan = _make_plan(tmp_path)
+    overlay = tmp_path / "overlay.mov"
+    overlay.write_bytes(b"x")
+    root = ET.fromstring(
+        build_fcp7_xml(plan, audio_probe=lambda path: None, overlay=overlay)
+    )
+    tracks = root.findall("sequence/media/video/track")
+    assert len(tracks) == 2
+    overlay_item = tracks[1].find("clipitem")
+    assert overlay_item.findtext("alphatype") == "straight"
+    assert unquote(overlay_item.findtext("file/pathurl")).endswith("overlay.mov")
+    with pytest.raises(FramaFluxError, match="Stratul"):
+        build_fcp7_xml(plan, overlay=tmp_path / "missing.mov")

@@ -1275,6 +1275,16 @@
     const srt = $("#subDownloadSrt");
     if (sub.srt_url) srt.href = authUrl(`${sub.srt_url}?v=${Date.now()}`);
     srt.setAttribute("download", `${slug}_subtitrari.srt`);
+    const overlayMov = $("#subOverlayMov");
+    if (overlayMov && project?.id) {
+      overlayMov.href = authUrl(`/api/projects/${encodeURIComponent(project.id)}/overlay.mov`);
+      overlayMov.setAttribute("download", `${slug}_strat_subtitrare.mov`);
+    }
+    const overlayXml = $("#subPremiereOverlayXml");
+    if (overlayXml && project?.id) {
+      overlayXml.href = authUrl(`/api/projects/${encodeURIComponent(project.id)}/premiere-overlay.xml`);
+      overlayXml.setAttribute("download", `${slug}_cu_strat.xml`);
+    }
     showSubtitleCues(sub);
   };
 

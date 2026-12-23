@@ -688,6 +688,7 @@ def test_subtitles_generate_download_and_render_burns_ass(
 
     missing = client.get(f"/api/projects/{project_id}/subtitles.ass")
     assert missing.status_code == 404
+    assert client.get(f"/api/projects/{project_id}/overlay.mov").status_code == 409
 
     started = client.post(
         f"/api/projects/{project_id}/subtitles",
@@ -745,6 +746,28 @@ def test_subtitles_generate_download_and_render_burns_ass(
     sidecar = client.get(subs["json_url"])
     assert sidecar.status_code == 200
     assert sidecar.json()["style"]["font"] == "Georgia"
+
+    # The subtitle can also leave as a transparent V2 layer for Premiere.
+    def fake_overlay(ass_path, target, **kwargs):
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"overlay-bytes")
+        return target
+
+    monkeypatch.setattr(studio_server, "build_subtitle_overlay", fake_overlay)
+    overlay = client.get(f"/api/projects/{project_id}/overlay.mov")
+    assert overlay.status_code == 200
+    assert overlay.content == b"overlay-bytes"
+    overlay_xml = client.get(f"/api/projects/{project_id}/premiere-overlay.xml")
+    assert overlay_xml.status_code == 200
+    overlay_root = ET.fromstring(overlay_xml.content)
+    assert len(overlay_root.findall("sequence/media/video/track")) == 2
+    assert (
+        overlay_root.findall("sequence/media/video/track")[1]
+        .find("clipitem")
+        .findtext("alphatype")
+        == "straight"
+    )
 
     # Rendering burns the ASS by default once subtitles exist.
     first_render = client.post(f"/api/projects/{project_id}/render")

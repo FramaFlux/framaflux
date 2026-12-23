@@ -332,7 +332,10 @@ preset and margin), `--margin-v`,
   renders a transparent ProRes 4444 subtitle layer (cached by ASS freshness,
   big file), and `GET /api/final/projects/{id}/premiere-overlay.xml` builds the
   timeline with V1 video, V2 overlay and A1 audio. Premiere imports the MOV as
-  an alpha clip: the layer can be toggled/moved, but the text stays the ASS/SRT. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  an alpha clip: the layer can be toggled/moved, but the text stays the ASS/SRT.
+  The montage flow has the same pair for its plan: `GET /api/projects/{id}/overlay.mov`
+  and `GET /api/projects/{id}/premiere-overlay.xml` (video on V1, subtitles on
+  V2, soundtrack on A1) - links in the subtitles card. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused

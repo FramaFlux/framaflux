@@ -122,6 +122,31 @@ def _norm_name(name: str) -> str:
     return unicodedata.normalize("NFC", name).strip().casefold()
 
 
+def _make_overlay(
+    ass_path: Path,
+    target: Path,
+    *,
+    width: int,
+    height: int,
+    fps: int,
+    duration: float,
+) -> Path:
+    """Transparent subtitle layer, regenerated only when the ASS changed."""
+    if target.is_file() and target.stat().st_mtime >= ass_path.stat().st_mtime:
+        return target
+    try:
+        return build_subtitle_overlay(
+            ass_path,
+            target,
+            width=width,
+            height=height,
+            fps=fps,
+            duration=duration,
+        )
+    except FramaFluxError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _read_text(path: Path, attempts: int = 50) -> str:
     """Read a file that a background job may be atomically replacing.
 
@@ -1681,6 +1706,56 @@ def create_app(
     def subtitles_json(project_id: str) -> Response:
         return _subtitle_response(project_id, ".json", "application/json; charset=utf-8")
 
+    def _plan_overlay(project_id: str) -> tuple[dict[str, Any], Path]:
+        project = store.read(project_id)
+        plan = project.get("plan")
+        if not plan:
+            raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        subs = project.get("subtitles") or {}
+        if subs.get("status") != "done":
+            raise HTTPException(
+                status_code=409,
+                detail="Generează întâi subtitrările, apoi poți exporta stratul lor.",
+            )
+        ass_path = store.project_dir(project_id) / "subtitles.ass"
+        if not ass_path.is_file():
+            raise HTTPException(status_code=404, detail="Fișierul ASS lipsește; regenerează subtitrările.")
+        overlay = _make_overlay(
+            ass_path,
+            store.project_dir(project_id) / "subtitles_overlay.mov",
+            width=int(plan["project"]["width"]),
+            height=int(plan["project"]["height"]),
+            fps=int(plan["project"]["fps"]),
+            duration=float(plan["timeline"]["duration"]),
+        )
+        return project, overlay
+
+    @app.get("/api/projects/{project_id}/overlay.mov")
+    def project_overlay_mov(project_id: str) -> FileResponse:
+        """Transparent subtitle track for the montage (drop it on V2 in Premiere)."""
+        project, overlay = _plan_overlay(project_id)
+        name = slugify(((project.get("plan") or {}).get("project") or {}).get("name"))
+        return FileResponse(
+            overlay,
+            media_type="video/quicktime",
+            filename=f"{name}_strat_subtitrare.mov",
+        )
+
+    @app.get("/api/projects/{project_id}/premiere-overlay.xml")
+    def project_premiere_overlay(project_id: str) -> Response:
+        """FCP7 XML of the montage with the subtitle layer already on V2."""
+        project, overlay = _plan_overlay(project_id)
+        try:
+            xml_text = build_fcp7_xml(project["plan"], overlay=overlay)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        name = slugify(((project.get("plan") or {}).get("project") or {}).get("name"))
+        return Response(
+            content=xml_text,
+            media_type="application/xml; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}_cu_strat.xml"'},
+        )
+
     def _render_job(
         project_id: str,
         subtitles: Path | None = None,
@@ -2594,21 +2669,15 @@ def create_app(
         ass_path = project_dir / "subtitrari.ass"
         if not ass_path.is_file():
             raise HTTPException(status_code=409, detail="Generează întâi subtitrările.")
-        target = project_dir / "subtitrari_overlay.mov"
-        if target.is_file() and target.stat().st_mtime >= ass_path.stat().st_mtime:
-            return target
         video = project.get("video") or {}
-        try:
-            return build_subtitle_overlay(
-                ass_path,
-                target,
-                width=int(video.get("width") or 1080),
-                height=int(video.get("height") or 1920),
-                fps=round(float(video.get("fps") or 30)) or 30,
-                duration=float(video.get("duration") or 0),
-            )
-        except FramaFluxError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _make_overlay(
+            ass_path,
+            project_dir / "subtitrari_overlay.mov",
+            width=int(video.get("width") or 1080),
+            height=int(video.get("height") or 1920),
+            fps=round(float(video.get("fps") or 30)) or 30,
+            duration=float(video.get("duration") or 0),
+        )
 
     @app.get("/api/final/projects/{project_id}/overlay.mov")
     def final_overlay_mov(project_id: str) -> FileResponse:

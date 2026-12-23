@@ -170,6 +170,45 @@ def _frames(seconds: float, fps: int) -> int:
     return round(max(0.0, float(seconds)) * fps)
 
 
+def _add_overlay_track(
+    video: ET.Element,
+    overlay: str | Path,
+    *,
+    total_frames: int,
+    fps: int,
+    width: int,
+    height: int,
+) -> None:
+    """Second video track (V2) with a transparent subtitle layer."""
+    overlay_path = Path(overlay)
+    if not overlay_path.is_file():
+        raise FramaFluxError(f"Stratul de subtitrare nu există: {overlay_path}")
+    track = _add(video, "track")
+    _add_track_flags(track)
+    item = _add(track, "clipitem", id="clipitem-v2-1")
+    _add(item, "name", overlay_path.name)
+    _add(item, "enabled", "TRUE")
+    _add(item, "duration", total_frames)
+    _add_rate(item, fps)
+    _add(item, "start", 0)
+    _add(item, "end", total_frames)
+    _add(item, "in", 0)
+    _add(item, "out", total_frames)
+    _add(item, "alphatype", "straight")
+    file_el = _add(item, "file", id="file-2")
+    _add(file_el, "name", overlay_path.name)
+    _add(file_el, "pathurl", path_url(overlay_path))
+    _add_rate(file_el, fps)
+    _add(file_el, "duration", total_frames)
+    _add_timecode(file_el, fps)
+    file_media = _add(file_el, "media")
+    file_video = _add(file_media, "video")
+    _add_video_samplecharacteristics(file_video, width, height, fps)
+    source_track = _add(item, "sourcetrack")
+    _add(source_track, "mediatype", "video")
+    _add(source_track, "trackindex", 1)
+
+
 def path_url(path: Path | str) -> str:
     """Return the ``file://localhost/...`` URL Premiere expects for local media."""
     posix = Path(path).resolve().as_posix()
@@ -475,6 +514,7 @@ def build_fcp7_xml(
     plan: dict[str, Any],
     *,
     audio_probe: AudioProbe | None = None,
+    overlay: str | Path | None = None,
 ) -> str:
     """Translate a FramaFlux plan into an FCP7 XML (xmeml) document."""
     validate_plan(plan)
@@ -540,6 +580,17 @@ def build_fcp7_xml(
             fps=fps,
             file_ids=file_ids,
             audio_info=audio_infos.get(str(segment["clip"])),
+        )
+
+    if overlay is not None:
+        # Optional transparent subtitle layer above the montage (V2).
+        _add_overlay_track(
+            video,
+            overlay,
+            total_frames=total_frames,
+            fps=fps,
+            width=width,
+            height=height,
         )
 
     audio = _add(media, "audio")
@@ -658,34 +709,15 @@ def build_final_fcp7_xml(
     _add(source_track, "trackindex", 1)
 
     if overlay is not None:
-        overlay_path = Path(overlay)
-        if not overlay_path.is_file():
-            raise FramaFluxError(f"Stratul de subtitrare nu există: {overlay_path}")
         # Second video track = V2 in Premiere: transparent subtitle layer.
-        overlay_track = _add(video_el, "track")
-        _add_track_flags(overlay_track)
-        overlay_item = _add(overlay_track, "clipitem", id="clipitem-v2-1")
-        _add(overlay_item, "name", overlay_path.name)
-        _add(overlay_item, "enabled", "TRUE")
-        _add(overlay_item, "duration", total_frames)
-        _add_rate(overlay_item, fps)
-        _add(overlay_item, "start", 0)
-        _add(overlay_item, "end", total_frames)
-        _add(overlay_item, "in", 0)
-        _add(overlay_item, "out", total_frames)
-        _add(overlay_item, "alphatype", "straight")
-        overlay_file = _add(overlay_item, "file", id="file-2")
-        _add(overlay_file, "name", overlay_path.name)
-        _add(overlay_file, "pathurl", path_url(overlay_path))
-        _add_rate(overlay_file, fps)
-        _add(overlay_file, "duration", total_frames)
-        _add_timecode(overlay_file, fps)
-        overlay_media = _add(overlay_file, "media")
-        overlay_video = _add(overlay_media, "video")
-        _add_video_samplecharacteristics(overlay_video, width, height, fps)
-        overlay_source = _add(overlay_item, "sourcetrack")
-        _add(overlay_source, "mediatype", "video")
-        _add(overlay_source, "trackindex", 1)
+        _add_overlay_track(
+            video_el,
+            overlay,
+            total_frames=total_frames,
+            fps=fps,
+            width=width,
+            height=height,
+        )
 
     if audio_info is not None:
         audio_el = _add(media, "audio")
