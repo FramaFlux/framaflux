@@ -61,7 +61,12 @@ from ..final import (
 from ..fonts import DEFAULT_FONT, list_fonts
 from ..plan import build_plan, slugify
 from ..premiere import build_fcp7_xml, build_final_fcp7_xml, probe_clip_audio
-from ..render import ffmpeg_filter_path, render_final_video, render_plan
+from ..render import (
+    build_subtitle_overlay,
+    ffmpeg_filter_path,
+    render_final_video,
+    render_plan,
+)
 from ..report import build_plan_report
 from ..scan import VIDEO_EXTENSIONS, discover_clips, probe_clip, scan_folder, write_json
 from ..style import apply_style_to_config, learn_model, load_library, save_library
@@ -2577,6 +2582,78 @@ def create_app(
         except FramaFluxError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         name = slugify(str(project.get("name") or source.stem)) + ".xml"
+        return Response(
+            content=xml_text,
+            media_type="application/xml; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    def _overlay_for(project_id: str, project: dict[str, Any]) -> Path:
+        """Transparent subtitle layer (ProRes 4444), cached by ASS freshness."""
+        project_dir = final_store.project_dir(project_id)
+        ass_path = project_dir / "subtitrari.ass"
+        if not ass_path.is_file():
+            raise HTTPException(status_code=409, detail="Generează întâi subtitrările.")
+        target = project_dir / "subtitrari_overlay.mov"
+        if target.is_file() and target.stat().st_mtime >= ass_path.stat().st_mtime:
+            return target
+        video = project.get("video") or {}
+        try:
+            return build_subtitle_overlay(
+                ass_path,
+                target,
+                width=int(video.get("width") or 1080),
+                height=int(video.get("height") or 1920),
+                fps=round(float(video.get("fps") or 30)) or 30,
+                duration=float(video.get("duration") or 0),
+            )
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/final/projects/{project_id}/overlay.mov")
+    def final_overlay_mov(project_id: str) -> FileResponse:
+        """Transparent subtitle track (ProRes 4444 + alpha) to drop on V2."""
+        project = final_store.read(project_id)
+        if _final_running(project):
+            raise HTTPException(
+                status_code=409, detail="Un job rulează; previzualizarea e disponibilă după el."
+            )
+        path = _overlay_for(project_id, project)
+        outputs = project.get("outputs") or {}
+        return FileResponse(
+            path,
+            media_type="video/quicktime",
+            filename=f"{outputs.get('label') or 'final'}_strat_subtitrare.mov",
+        )
+
+    @app.get("/api/final/projects/{project_id}/premiere-overlay.xml")
+    def final_premiere_overlay_xml(project_id: str) -> Response:
+        """FCP7 XML with V1 video, V2 transparent subtitle layer and A1 audio."""
+        project = final_store.read(project_id)
+        video = project.get("video") or {}
+        source = Path(str(video.get("path") or ""))
+        if not source.is_file():
+            raise HTTPException(status_code=404, detail="Videoul sursă nu mai este disponibil.")
+        if _final_running(project):
+            raise HTTPException(status_code=409, detail="Un job rulează; reîncearcă după el.")
+        overlay = _overlay_for(project_id, project)
+        subs = project.get("subtitles") or {}
+        label = str((project.get("outputs") or {}).get("label") or project.get("name") or source.stem)
+        try:
+            xml_text = build_final_fcp7_xml(
+                source,
+                name=label,
+                width=int(video.get("width") or 1920),
+                height=int(video.get("height") or 1080),
+                fps=round(float(video.get("fps") or 30)) or 30,
+                duration=float(video.get("duration") or 0),
+                cues=subs.get("cues") or [],
+                audio_info=probe_clip_audio(source),
+                overlay=overlay,
+            )
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        name = slugify(label) + "_cu_strat.xml"
         return Response(
             content=xml_text,
             media_type="application/xml; charset=utf-8",

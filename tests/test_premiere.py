@@ -369,7 +369,28 @@ def test_final_video_xml_has_clip_audio_and_caption_markers(tmp_path: Path) -> N
     assert markers[1].findtext("in") == "39" and markers[1].findtext("out") == "88"
     assert "1.30" in markers[1].findtext("comment")
 
+    # An optional transparent subtitle layer becomes the second video track (V2).
+    overlay = tmp_path / "overlay.mov"
+    overlay.write_bytes(b"x")
+    with_overlay = ET.fromstring(
+        build_final_fcp7_xml(
+            video,
+            duration=3.0,
+            cues=cues,
+            audio_info=AudioInfo(2, 48000),
+            overlay=overlay,
+        )
+    )
+    tracks = with_overlay.find("sequence").findall("media/video/track")
+    assert len(tracks) == 2
+    overlay_item = tracks[1].find("clipitem")
+    assert overlay_item.findtext("alphatype") == "straight"
+    assert unquote(overlay_item.findtext("file/pathurl")).endswith("overlay.mov")
+    assert overlay_item.findtext("start") == "0" and overlay_item.findtext("end") == "90"
+
     with pytest.raises(FramaFluxError, match="nu exist"):
         build_final_fcp7_xml(tmp_path / "missing.mp4", duration=1.0)
     with pytest.raises(FramaFluxError, match="durata"):
         build_final_fcp7_xml(video)
+    with pytest.raises(FramaFluxError, match="Stratul"):
+        build_final_fcp7_xml(video, duration=1.0, overlay=tmp_path / "missing.mov")

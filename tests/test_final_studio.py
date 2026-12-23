@@ -10,6 +10,7 @@ import io
 import json
 import threading
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -340,6 +341,25 @@ def test_final_local_project_flow_matches_naming_and_guards(
         assert "CITESTE.txt" in names
         assert any(name.endswith(".mp4") for name in names)
         assert b"<xmeml" in archive.read("colindatori-sc-96 final.xml")
+
+    # Transparent subtitle layer (V2) and the XML that mounts it there.
+    def fake_overlay(ass_path: Path, target: str | Path, **kwargs):
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"overlay-bytes")
+        return target
+
+    monkeypatch.setattr(studio_server, "build_subtitle_overlay", fake_overlay)
+    overlay = client.get(f"/api/final/projects/{project_id}/overlay.mov")
+    assert overlay.status_code == 200
+    assert overlay.content == b"overlay-bytes"
+    assert overlay.headers["content-type"].startswith("video/quicktime")
+    overlay_xml = client.get(f"/api/final/projects/{project_id}/premiere-overlay.xml")
+    assert overlay_xml.status_code == 200
+    overlay_root = ET.fromstring(overlay_xml.content)
+    overlay_tracks = overlay_root.findall("sequence/media/video/track")
+    assert len(overlay_tracks) == 2
+    assert overlay_tracks[1].find("clipitem").findtext("alphatype") == "straight"
 
     # Frame preview: one source frame with the current ASS burned, no full render.
     class _PreviewProc:

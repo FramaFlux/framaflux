@@ -564,6 +564,76 @@ def build_final_render_command(
     ]
 
 
+def build_subtitle_overlay(
+    subtitles: str | Path,
+    out_path: str | Path,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+    duration: float,
+) -> Path:
+    """Transparent subtitle track (ProRes 4444 + alpha) for an NLE overlay.
+
+    Premiere (and Resolve/FCP) import it as a normal clip on a track above the
+    video, so the subtitles can be toggled, moved or blended - unlike burned
+    subtitles. The text itself is still an image; the SRT sidecar stays the
+    editable source.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise FramaFluxError("ffmpeg nu a fost găsit în PATH.")
+    ass_file = Path(subtitles)
+    if not ass_file.is_file():
+        raise FramaFluxError(f"Fișierul de subtitrări nu există: {ass_file}")
+    seconds = float(duration)
+    if seconds <= 0:
+        raise FramaFluxError("Durata pentru stratul de subtitrare trebuie să fie pozitivă.")
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=black@0.0:s={int(width)}x{int(height)}:r={int(fps)}:d={seconds:.3f}",
+        "-vf",
+        f"format=yuva444p,ass={ffmpeg_filter_path(ass_file)}",
+        "-an",
+        "-c:v",
+        "prores_ks",
+        "-profile:v",
+        "4444",
+        "-pix_fmt",
+        "yuva444p10le",
+        "-t",
+        f"{seconds:.3f}",
+        str(target),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError as exc:
+        raise FramaFluxError(f"Nu pot porni FFmpeg: {exc}") from exc
+    if proc.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+        tail = [line for line in (proc.stderr or "").strip().splitlines() if line.strip()][-3:]
+        raise FramaFluxError(
+            "Generarea stratului de subtitrare a eșuat: "
+            + (" | ".join(tail) if tail else "fără detalii")
+        )
+    return target
+
+
 def render_final_video(
     video: str | Path,
     subtitles: str | Path,

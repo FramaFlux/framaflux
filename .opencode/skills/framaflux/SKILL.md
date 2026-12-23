@@ -327,7 +327,12 @@ preset and margin), `--margin-v`,
   word timings - it applies the caption rule to subtitles made before it.
   `GET /api/final/projects/{id}/premiere.zip` bundles the Premiere timeline XML,
   the editable captions (.ass/.srt/.json), the burned MP4 (or the source) and a
-  short readme - one download that moves the whole final to another machine. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  short readme - one download that moves the whole final to another machine.
+  For subtitles on their own track: `GET /api/final/projects/{id}/overlay.mov`
+  renders a transparent ProRes 4444 subtitle layer (cached by ASS freshness,
+  big file), and `GET /api/final/projects/{id}/premiere-overlay.xml` builds the
+  timeline with V1 video, V2 overlay and A1 audio. Premiere imports the MOV as
+  an alpha clip: the layer can be toggled/moved, but the text stays the ASS/SRT. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused

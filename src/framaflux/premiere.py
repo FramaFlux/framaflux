@@ -588,6 +588,7 @@ def build_final_fcp7_xml(
     duration: float | None = None,
     cues: list[dict[str, Any]] | None = None,
     audio_info: AudioInfo | None = None,
+    overlay: str | Path | None = None,
 ) -> str:
     """FCP7 XML for an already edited final video, with a marker per caption.
 
@@ -655,6 +656,36 @@ def build_final_fcp7_xml(
     source_track = _add(video_item, "sourcetrack")
     _add(source_track, "mediatype", "video")
     _add(source_track, "trackindex", 1)
+
+    if overlay is not None:
+        overlay_path = Path(overlay)
+        if not overlay_path.is_file():
+            raise FramaFluxError(f"Stratul de subtitrare nu există: {overlay_path}")
+        # Second video track = V2 in Premiere: transparent subtitle layer.
+        overlay_track = _add(video_el, "track")
+        _add_track_flags(overlay_track)
+        overlay_item = _add(overlay_track, "clipitem", id="clipitem-v2-1")
+        _add(overlay_item, "name", overlay_path.name)
+        _add(overlay_item, "enabled", "TRUE")
+        _add(overlay_item, "duration", total_frames)
+        _add_rate(overlay_item, fps)
+        _add(overlay_item, "start", 0)
+        _add(overlay_item, "end", total_frames)
+        _add(overlay_item, "in", 0)
+        _add(overlay_item, "out", total_frames)
+        _add(overlay_item, "alphatype", "straight")
+        overlay_file = _add(overlay_item, "file", id="file-2")
+        _add(overlay_file, "name", overlay_path.name)
+        _add(overlay_file, "pathurl", path_url(overlay_path))
+        _add_rate(overlay_file, fps)
+        _add(overlay_file, "duration", total_frames)
+        _add_timecode(overlay_file, fps)
+        overlay_media = _add(overlay_file, "media")
+        overlay_video = _add(overlay_media, "video")
+        _add_video_samplecharacteristics(overlay_video, width, height, fps)
+        overlay_source = _add(overlay_item, "sourcetrack")
+        _add(overlay_source, "mediatype", "video")
+        _add(overlay_source, "trackindex", 1)
 
     if audio_info is not None:
         audio_el = _add(media, "audio")

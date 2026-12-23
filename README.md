@@ -95,7 +95,9 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   Premiere** (videoul pe V1, sunetul pe A1, un marker pe fiecare subtitrare)
   sau un **Pachet Premiere (ZIP)** cu XML-ul, captions editabile (ASS/SRT/JSON),
   MP4-ul final și instrucțiuni — tot ce trebuie ca să continui în Premiere pe
-  alt calculator.
+  alt calculator. Pentru subtitrarea pe un **strat separat (V2)** poți descărca
+  un MOV transparent ProRes 4444 și XML-ul care o montează pe a doua pistă
+  video, peste film, cu sunetul pe A1.
 - **Efecte și titluri** — flash, zoom punch-in și titlu animat, puse pe bătaie și
   randate cu HyperFrames (HTML → MP4); proiectul HyperFrames generat rămâne
   editabil. `framaflux effects <plan.json>`, `framaflux render <plan.json> --effects`
@@ -123,7 +125,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 167 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 168 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea

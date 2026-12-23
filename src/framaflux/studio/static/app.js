@@ -1729,6 +1729,20 @@
           );
           premiereZip.setAttribute("download", `${outputs.label || "final"}_premiere.zip`);
         }
+        const overlayMov = $("#finalOverlayMov");
+        if (overlayMov && state.final?.id) {
+          overlayMov.href = authUrl(
+            `/api/final/projects/${encodeURIComponent(state.final.id)}/overlay.mov`
+          );
+          overlayMov.setAttribute("download", `${outputs.label || "final"}_strat_subtitrare.mov`);
+        }
+        const overlayXml = $("#finalPremiereOverlayXml");
+        if (overlayXml && state.final?.id) {
+          overlayXml.href = authUrl(
+            `/api/final/projects/${encodeURIComponent(state.final.id)}/premiere-overlay.xml`
+          );
+          overlayXml.setAttribute("download", `${outputs.label || "final"}_cu_strat.xml`);
+        }
         fillCuePreview($("#finalSubCues"), $("#finalSubNote"), sub.cues || [], sub.cues_total, style);
         renderFinalCueEditor(sub);
         renderFinalFramePreview(sub);

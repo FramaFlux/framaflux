@@ -436,6 +436,41 @@ def _make_tone(path: Path, duration: float = 4.0) -> None:
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg lipsește")
+@pytest.mark.skipif(shutil.which("ffprobe") is None, reason="FFprobe lipsește")
+def test_subtitle_overlay_is_transparent_prores(tmp_path: Path) -> None:
+    from framaflux.render import build_subtitle_overlay
+
+    cues = [
+        {
+            "start": 0.0,
+            "end": 0.8,
+            "text": "Salut",
+            "words": _words((0.0, 0.8, "Salut")),
+        }
+    ]
+    ass_path = tmp_path / "subs.ass"
+    ass_path.write_text(build_ass(cues, {"font": "Arial"}, 320, 240), encoding="utf-8")
+    overlay = build_subtitle_overlay(
+        ass_path, tmp_path / "overlay.mov", width=320, height=240, fps=24, duration=1.0
+    )
+    assert overlay.is_file() and overlay.stat().st_size > 0
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=codec_name,pix_fmt", "-of", "json", str(overlay),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    stream = json.loads(probe.stdout)["streams"][0]
+    assert stream["codec_name"] == "prores"
+    assert "a" in stream["pix_fmt"]  # the alpha channel survives
+    with pytest.raises(FramaFluxError, match="nu există"):
+        build_subtitle_overlay(tmp_path / "missing.ass", tmp_path / "x.mov", duration=1.0)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg lipsește")
 def test_render_burns_subtitles_into_video(tmp_path: Path) -> None:
     pytest.importorskip("soundfile")
     clips = tmp_path / "clips"

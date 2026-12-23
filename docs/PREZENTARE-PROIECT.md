@@ -435,6 +435,8 @@ framaflux/
 
 31. ~~De pe telefon: `studio --host 0.0.0.0` afișează adresa LAN, interfața responsive merge în browserul mobil cu upload.~~ ✅
 
+32. ~~Strat de subtitrare pe V2: `overlay.mov` (ProRes 4444 transparent, cache) + `premiere-overlay.xml` (V1 video, V2 subtitrare, A1 audio), linkuri în Studio; test real pe proiect.~~ ✅ Subtitrarea apare ca pistă separată în Premiere, peste film.
+
 ---
 
 ## 16. Glosar
