@@ -2615,9 +2615,9 @@ def create_app(
         instructions = [
             "Pachet Premiere Pro - FramaFlux",
             "",
-            f"- {label}.xml: timeline FCP7. In Premiere: File > Import (Ctrl+I).",
-            "  Videoul pe V1, sunetul pe A1 si un marker pe fiecare subtitrare.",
-            f"- {label}_subtitrare.srt: captions editabile. Importa-le si trage-le pe o pista de captions.",
+            "Fisiere:",
+            f"- {label}.xml: timeline FCP7 (videoul pe V1, sunetul pe A1, un marker pe fiecare subtitrare).",
+            f"- {label}_subtitrare.srt: subtitrarea ca captions editabile.",
             f"- {label}_subtitrare.ass: subtitrarea karaoke (pentru re-ardere cu FramaFlux).",
             (
                 f"- {label}_subtitrari.mp4: videoul cu subtitrari arse."
@@ -2625,6 +2625,17 @@ def create_app(
                 else f"- {source.name}: videoul sursa (fara subtitrari arse)."
             ),
             "",
+            "In Adobe Premiere Pro:",
+            "1. File > Import (Ctrl+I) si alege fisierul .xml.",
+            "   Apare o secventa: videoul pe V1, sunetul pe A1, iar sus markerii cu textul fiecarei subtitrari.",
+            "   Markerii sunt repere (click = sare la momentul respectiv, dublu-click = editezi textul),",
+            "   dar nu apar in imagine: nu exista captions active in formatul XML FCP7.",
+            "2. File > Import si alege fisierul _subtitrare.srt.",
+            "3. Trage elementul Captions rezultat pe timeline, deasupra lui V1:",
+            "   Premiere creeaza pista de captions, cu textul vizibil si editabil.",
+            "4. Dublu-click pe o subtitrare ca sa ii schimbi textul sau timpii.",
+            "",
+            "Daca vrei doar filmul gata, cu subtitrarile arse in imagine, deschide MP4-ul: nu mai e nevoie de captions.",
             "Originalele nu sunt modificate. Subtitrarea se poate corecta in FramaFlux Studio.",
         ]
         buffer = io.BytesIO()
