@@ -46,6 +46,7 @@
     finalStyleApplied: false,
     subPositionYDirty: false,
     finalPositionYDirty: false,
+    clipPick: { available: [], selected: [] },
     finalPrev: { transcript: null, subtitles: null, render: null },
   };
 
@@ -531,6 +532,54 @@
     }
   };
 
+  const renderClipPick = () => {
+    const available = $("#pickAvailable");
+    const selected = $("#pickSelected");
+    if (!available || !selected) return;
+    available.innerHTML = state.clipPick.available.length
+      ? state.clipPick.available
+          .map(
+            (name) => `
+        <button class="pick-item" type="button" data-add-clip="${escapeHtml(name)}">
+          <span aria-hidden="true">+</span> ${escapeHtml(name)}
+        </button>`
+          )
+          .join("")
+      : '<p class="rail-empty">Niciun clip disponibil.</p>';
+    selected.innerHTML = state.clipPick.selected.length
+      ? state.clipPick.selected
+          .map(
+            (name, index) => `
+        <div class="pick-item is-selected">
+          <span class="pick-order">${index + 1}</span>
+          <span class="pick-name">${escapeHtml(name)}</span>
+          <button type="button" class="pick-action" data-move-clip="${escapeHtml(name)}" data-dir="-1" ${index === 0 ? "disabled" : ""} aria-label="Mută mai sus">↑</button>
+          <button type="button" class="pick-action" data-move-clip="${escapeHtml(name)}" data-dir="1" ${index === state.clipPick.selected.length - 1 ? "disabled" : ""} aria-label="Mută mai jos">↓</button>
+          <button type="button" class="pick-action" data-remove-clip="${escapeHtml(name)}" aria-label="Scoate din montaj">✕</button>
+        </div>`
+          )
+          .join("")
+      : '<p class="rail-empty">Alege clipurile din stânga.</p>';
+  };
+
+  const loadFolderVideos = async () => {
+    const folder = $("#folderPath").value.trim();
+    if (!folder) {
+      toast("Scrie întâi folderul cu clipuri.", true);
+      return;
+    }
+    try {
+      const payload = await api(`/api/folder/videos?folder=${encodeURIComponent(folder)}`);
+      state.clipPick.available = (payload.videos || []).filter(
+        (name) => !state.clipPick.selected.includes(name)
+      );
+      $("#folderVideosHint").textContent = `${payload.videos.length} video-uri în folder. Alege-le pe cele care intră în montaj.`;
+      renderClipPick();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+
   const currentSettings = () => {
     const formats = state.defaults?.formats || [];
     const format = formats.find((f) => f.id === $("#formatSelect").value) || {
@@ -547,6 +596,10 @@
       cut_every_beats: cut.cut_every_beats,
       target_clips: Math.max(0, Math.round(num($("#targetClips").value, 0))),
       order: $("#clipOrder").value,
+      clip_order:
+        $("#manualClips").checked && state.clipPick.selected.length
+          ? [...state.clipPick.selected]
+          : null,
       width: format.width,
       height: format.height,
       fps: format.fps,
@@ -816,6 +869,14 @@
     $("#replanClips").value = settings.target_clips ?? 0;
     setCutChoice($("#replanCut"), settings);
     $("#replanOrder").value = settings.order || "chronological";
+    if ($("#manualClips")) {
+      const order = settings.clip_order || [];
+      $("#manualClips").checked = order.length > 0;
+      $("#manualClipsBox").classList.toggle("hidden", order.length === 0);
+      state.clipPick.selected = [...order];
+      state.clipPick.available = [];
+      renderClipPick();
+    }
 
     renderSubtitleJobState(project);
     loadFonts().then(() => applySubtitleState(project));
@@ -2582,6 +2643,39 @@
       $(selector).addEventListener("input", validateForm);
     });
     $("#createBtn").addEventListener("click", createProject);
+    $("#manualClips").addEventListener("change", () => {
+      $("#manualClipsBox").classList.toggle("hidden", !$("#manualClips").checked);
+      if ($("#manualClips").checked) renderClipPick();
+    });
+    $("#loadFolderVideos").addEventListener("click", loadFolderVideos);
+    $("#manualClipsBox").addEventListener("click", (event) => {
+      const add = event.target.closest("[data-add-clip]");
+      if (add) {
+        const name = add.dataset.addClip;
+        state.clipPick.selected.push(name);
+        state.clipPick.available = state.clipPick.available.filter((item) => item !== name);
+        renderClipPick();
+        return;
+      }
+      const remove = event.target.closest("[data-remove-clip]");
+      if (remove) {
+        const name = remove.dataset.removeClip;
+        state.clipPick.selected = state.clipPick.selected.filter((item) => item !== name);
+        state.clipPick.available.push(name);
+        renderClipPick();
+        return;
+      }
+      const move = event.target.closest("[data-move-clip]");
+      if (move) {
+        const items = state.clipPick.selected;
+        const index = items.indexOf(move.dataset.moveClip);
+        const next = index + Number(move.dataset.dir);
+        if (index >= 0 && next >= 0 && next < items.length) {
+          [items[index], items[next]] = [items[next], items[index]];
+          renderClipPick();
+        }
+      }
+    });
     $("#renderBtn").addEventListener("click", renderProject);
     $("#retryRenderBtn").addEventListener("click", renderProject);
     $("#replanBtn").addEventListener("click", replan);

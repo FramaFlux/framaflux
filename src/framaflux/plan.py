@@ -100,6 +100,63 @@ def _order_clips(
     return ordered, "chronological", len(timed)
 
 
+def _apply_manual_order(
+    clips: list[dict[str, Any]],
+    requested: Any,
+    warnings: list[str],
+) -> tuple[list[dict[str, Any]], str, int]:
+    """Use exactly the requested clips, in the requested order.
+
+    Names are matched case-insensitively (and without caring about diacritics
+    normalization) against the scanned folder. Unknown names are an error: a
+    silently dropped clip would make the montage miss material the user chose.
+    """
+    if isinstance(requested, str):
+        raw_items = [item for item in requested.replace(";", ",").split(",")]
+    elif isinstance(requested, (list, tuple)):
+        raw_items = [str(item) for item in requested]
+    else:
+        raise FramaFluxError(
+            "Ordinea manuală a clipurilor trebuie să fie o listă de nume de fișiere."
+        )
+    wanted = [" ".join(str(item).split()) for item in raw_items]
+    wanted = [item for item in wanted if item]
+    if not wanted:
+        return list(clips), "folder", 0
+
+    by_name: dict[str, dict[str, Any]] = {}
+    for clip in clips:
+        by_name.setdefault(str(clip["file"]).casefold(), clip)
+    chosen: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    missing: list[str] = []
+    for name in wanted:
+        key = name.casefold()
+        clip = by_name.get(key)
+        if clip is None:
+            missing.append(name)
+            continue
+        if key in seen:
+            warnings.append(f"Clipul {name} apare de mai multe ori în listă; îl iau o singură dată.")
+            continue
+        seen.add(key)
+        chosen.append(clip)
+    if missing:
+        raise FramaFluxError(
+            "Clipurile cerute nu există în folder: "
+            + ", ".join(missing[:8])
+            + ("..." if len(missing) > 8 else "")
+            + ". Verifică numele fișierelor."
+        )
+    unlisted = len(clips) - len(chosen)
+    if unlisted:
+        warnings.append(
+            f"{unlisted} clipuri din folder nu au fost alese manual și nu intră în montaj."
+        )
+    timed = sum(1 for clip in chosen if clip.get("recorded_at_ts") is not None)
+    return chosen, "manual", timed
+
+
 def _edge_margin_frames(clip_frames: int, needed_frames: int, fps: int) -> int:
     """Keep source windows away from the clip's opening and closing seconds."""
     slack = clip_frames - needed_frames
@@ -482,10 +539,26 @@ def build_plan(
         warnings.append(
             f"Piesa are {music_duration:.1f}s, sub fereastra țintă de {target:.0f}s."
         )
-    all_clips, order_used, timed_clips = _order_clips(clips, order_requested, warnings)
+    manual_order = timeline_cfg.get("clip_order")
+    manual_applied = bool(manual_order)
+    if manual_applied:
+        all_clips, order_used, timed_clips = _apply_manual_order(
+            clips, manual_order, warnings
+        )
+        order_requested = "manual"
+        if not all_clips:
+            raise FramaFluxError("Lista manuală de clipuri este goală.")
+    else:
+        all_clips, order_used, timed_clips = _order_clips(
+            clips, order_requested, warnings
+        )
     selection_applied = False
     clips = all_clips
-    if target_clips > 0 and len(all_clips) == 1:
+    if manual_applied and target_clips > 0:
+        warnings.append(
+            "Ai ales manual clipurile; numărul țintă de clipuri (target_clips) este ignorat."
+        )
+    elif target_clips > 0 and len(all_clips) == 1:
         warnings.append(
             "Ai un singur video continuu: ignor numărul țintă de clipuri și iau "
             "bucăți diferite din el, pe ritm."
@@ -753,6 +826,7 @@ def build_plan(
             "selected_count": len(clips),
             "target_clips": target_clips,
             "selection_applied": selection_applied,
+            "manual_order": manual_applied,
             "order": [str(c["file"]) for c in all_clips],
             "selected": [str(c["file"]) for c in clips],
             "highlighted": highlighted_clips,
@@ -869,12 +943,15 @@ def print_plan(plan: dict[str, Any], plan_path: str | None = None) -> None:
             f"(medie {diag['cut_spacing_mean']:.1f})"
         )
     brand.emit("  " + brand.muted("Tăieturi: ") + brand.cream(mode_text) + brand.muted(spacing_text))
-    order_text = (
-        f"cronologică după data filmării ({diag.get('clips_with_recorded_time', 0)}/"
-        f"{plan['clips']['count']} clipuri cu timestamp)"
-        if diag.get("order_used") == "chronological"
-        else "ordinea din folder"
-    )
+    if diag.get("order_used") == "chronological":
+        order_text = (
+            f"cronologică după data filmării ({diag.get('clips_with_recorded_time', 0)}/"
+            f"{plan['clips']['count']} clipuri cu timestamp)"
+        )
+    elif diag.get("order_used") == "manual":
+        order_text = f"aleasă de tine, în ordine ({plan['clips']['count']} clipuri)"
+    else:
+        order_text = "ordinea din folder"
     interest_text = ""
     if diag.get("average_interest") is not None:
         interest_text = (

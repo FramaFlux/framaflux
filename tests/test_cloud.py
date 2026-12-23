@@ -330,6 +330,12 @@ def test_cloud_auth_api_and_account_isolation(
         headers=headers_a,
     )
     assert local.status_code == 403
+    assert (
+        client.get(
+            "/api/folder/videos", params={"folder": str(tmp_path)}, headers=headers_a
+        ).status_code
+        == 403
+    )
 
     # Logout revokes the token.
     assert client.post("/api/auth/logout", headers=headers_a).status_code == 200

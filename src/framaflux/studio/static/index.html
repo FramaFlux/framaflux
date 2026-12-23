@@ -186,6 +186,25 @@
                 <input id="styleModelPath" type="text" spellcheck="false" autocomplete="off" placeholder="media\model (folder) sau un video anume" />
                 <span class="field-hint">FramaFlux învață o singură dată din el (ritm, culori, efecte, stilul subtitrării dacă are ASS) și ține minte stilul în proiect. Poți șterge video-ul după aceea.</span>
               </label>
+              <div class="field manual-clips">
+                <label class="check-line"><input type="checkbox" id="manualClips" /> Aleg eu clipurile și ordinea lor (altfel planul alege cele mai potrivite)</label>
+                <div class="manual-clips-box hidden" id="manualClipsBox">
+                  <div class="manual-clips-head">
+                    <button class="mini-button mini-text" id="loadFolderVideos" type="button">Listează video-urile din folder</button>
+                    <span class="field-hint" id="folderVideosHint">Alege clipurile din stânga; ordinea din dreapta este ordinea montajului.</span>
+                  </div>
+                  <div class="pick-columns">
+                    <div class="pick-column">
+                      <span class="field-label">Disponibile</span>
+                      <div class="pick-list" id="pickAvailable"></div>
+                    </div>
+                    <div class="pick-column">
+                      <span class="field-label">În montaj, în ordine</span>
+                      <div class="pick-list" id="pickSelected"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
               <p class="privacy-note"><span aria-hidden="true">◆</span> Fișierele sunt citite direct de pe acest calculator. Nimic nu se urcă în cloud.</p>
             </div>
 

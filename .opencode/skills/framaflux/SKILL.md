@@ -116,7 +116,9 @@ The Studio UI has two workflows: "Montaj pe ritm" (legacy plan flow) and
 `plan` options: `--target 60`, `--cut-mode music|fixed` (default `music`),
 `--every N` (fixed-mode spacing, default 2; passing it alone switches to
 `fixed`), `--clips N` (target number of clips, default 0 = all/automatic;
-keeps the most suitable N clips in shooting/selected order), `--fade-out 1.5`,
+keeps the most suitable N clips in shooting/selected order),
+`--clip-order "b.mp4,a.mp4"` (exact manual selection and order; unlisted clips
+are excluded, unknown names are an error, `target_clips` is ignored), `--fade-out 1.5`,
 `--lufs -14`, `--width 1080`, `--height 1920` (default 9:16 vertical; use
 `--width 1920 --height 1080` for landscape), `--fps 30`,
 `--order chronological|folder` (default `chronological`), `--name "..."`,
@@ -149,6 +151,14 @@ Style from reference Reels (`framaflux style`, then `plan --style`):
   readable subtitle style wins. Because it lives in the project, the style
   travels to another computer or the server with the repo; it holds
   measurements only (no media), so committing it is safe and intended.
+- **Manual clip selection**: in the Studio Sources step, tick "Aleg eu clipurile
+  și ordinea lor", load the folder's videos (`GET /api/folder/videos`, local mode
+  only) and order them with ↑/↓; the order is sent as `settings.clip_order`.
+  From the CLI use `--clip-order`. With no manual list the planner picks the
+  most suitable clips itself (`--clips N`).
+- **From a phone**: `framaflux studio --host 0.0.0.0` prints the LAN URL
+  (`http://<ip>:8765/`); the phone on the same Wi-Fi opens it, uploads its
+  videos and drives the same pipeline. The responsive UI stacks the columns.
 - **Model as an input**: `framaflux plan/auto ... --model "<video or folder>"`,
   or the Studio field "Video model pentru stil", learns that model before
   planning (same memory: one learn per content fingerprint) and then plans

@@ -23,6 +23,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "cut_every_beats": 2,
         "target_clips": 0,
         "order": "chronological",
+        "clip_order": None,
         "min_clip_seconds": 0.5,
         "max_clip_seconds": 5.0,
         "duration_tolerance": 5.0,

@@ -59,6 +59,8 @@ def _order_text(diag: dict[str, Any], clips: dict[str, Any]) -> str:
             "cronologică după ora filmării "
             f"({diag.get('clips_with_recorded_time', 0)}/{clips.get('count', 0)} clipuri cu timestamp)"
         )
+    if diag.get("order_used") == "manual":
+        return f"aleasă manual, în ordinea dată ({clips.get('count', 0)} clipuri)"
     return "ordinea din folder"
 
 
@@ -255,6 +257,8 @@ def build_plan_report(
             "Ordinea este cronologică după ora filmării din metadatele clipurilor, "
             "ca montajul să urmeze povestea reală a zilei."
         )
+    elif diag.get("order_used") == "manual":
+        add("Ordinea a fost aleasă manual de tine, exact în ordinea dată.")
     else:
         add("Ordinea urmează ordinea naturală a fișierelor din folder.")
     if repeated:

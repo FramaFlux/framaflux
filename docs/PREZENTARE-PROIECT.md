@@ -431,6 +431,10 @@ framaflux/
 
 29. ~~Recente organizate: fixare ★ pe proiectele reușite (apar primele, persistă în proiect) + ștergere ✕ vizibilă permanent; 2 teste noi.~~ ✅ Alegi proiectul final bun și dispare haosul din listă.
 
+30. ~~Selecție manuală a clipurilor: `clip_order` în plan, `--clip-order` în CLI, listă bifabilă cu ordonare ↑/↓ în Studio (`GET /api/folder/videos`), validare strictă; 2 teste noi. ✅ Alegi exact ce și în ce ordine intră în montaj, sau lași planul să aleagă.
+
+31. ~~De pe telefon: `studio --host 0.0.0.0` afișează adresa LAN, interfața responsive merge în browserul mobil cu upload.~~ ✅
+
 ---
 
 ## 16. Glosar

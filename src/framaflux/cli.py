@@ -144,6 +144,13 @@ def _add_plan_arguments(
         choices=("chronological", "folder"),
         help="Ordinea clipurilor: chronological după data filmării (implicit) sau folder.",
     )
+    parser.add_argument(
+        "--clip-order",
+        help=(
+            "Ordinea exactă a clipurilor, separate prin virgulă "
+            '(ex. "clip3.mp4,clip1.mp4"); pornește doar din acestea, în ordinea dată.'
+        ),
+    )
     parser.add_argument("--config", help="Fișier JSON de configurare care suprascrie default-urile.")
     parser.add_argument(
         "--model",
@@ -957,6 +964,10 @@ def _plan_from_args(args: argparse.Namespace) -> tuple[dict[str, Any], Path]:
             cfg["timeline"]["cut_mode"] = "fixed"
     if args.order is not None:
         cfg["timeline"]["order"] = args.order
+    if getattr(args, "clip_order", None):
+        cfg["timeline"]["clip_order"] = [
+            item.strip() for item in str(args.clip_order).split(",") if item.strip()
+        ]
     if args.clips is not None:
         cfg["timeline"]["target_clips"] = args.clips
     if args.fade_out is not None:

@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -62,7 +63,7 @@ from ..plan import build_plan, slugify
 from ..premiere import build_fcp7_xml, build_final_fcp7_xml, probe_clip_audio
 from ..render import ffmpeg_filter_path, render_final_video, render_plan
 from ..report import build_plan_report
-from ..scan import VIDEO_EXTENSIONS, probe_clip, scan_folder, write_json
+from ..scan import VIDEO_EXTENSIONS, discover_clips, probe_clip, scan_folder, write_json
 from ..style import apply_style_to_config, learn_model, load_library, save_library
 from ..subtitles import DEFAULT_STYLE as DEFAULT_SUBTITLE_STYLE
 from ..subtitles import (
@@ -288,6 +289,7 @@ class PlanSettings(BaseModel):
     cut_every_beats: int = Field(default=2, ge=1, le=16)
     target_clips: int = Field(default=0, ge=0, le=2000)
     order: Literal["chronological", "folder"] = "chronological"
+    clip_order: list[str] | None = Field(default=None, max_length=2000)
     width: int = Field(default=1920, ge=160, le=7680)
     height: int = Field(default=1080, ge=160, le=4320)
     fps: int = Field(default=30, ge=12, le=120)
@@ -653,6 +655,7 @@ def _config_from_settings(settings: PlanSettings) -> dict[str, Any]:
             "cut_every_beats": settings.cut_every_beats,
             "target_clips": settings.target_clips,
             "order": settings.order,
+            "clip_order": settings.clip_order or None,
         }
     )
     cfg["audio"].update(
@@ -1266,6 +1269,23 @@ def create_app(
         if cloud_queue is None or user_id is None:
             return {"jobs": []}
         return {"jobs": cloud_queue.jobs_for(user_id)}
+
+    @app.get("/api/folder/videos")
+    def folder_videos(folder: str) -> dict[str, Any]:
+        """List a local folder's video files (manual clip selection in the Studio)."""
+        if studio_mode != "local":
+            raise HTTPException(
+                status_code=403,
+                detail="Modul cloud nu permite accesul la foldere locale; încarcă fișierele.",
+            )
+        root = _clean_path(folder)
+        if not root.is_dir():
+            raise HTTPException(status_code=400, detail=f"Folderul nu există: {root}")
+        try:
+            files = discover_clips(root)
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"folder": str(root), "videos": [path.name for path in files]}
 
     @app.get("/api/style")
     def get_style_library() -> dict[str, Any]:
@@ -2704,6 +2724,13 @@ def run_studio(
     if open_browser and host not in ("0.0.0.0", "::"):
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     print(f"FramaFlux Studio: {url}")
+    if host in ("0.0.0.0", "::"):
+        try:
+            lan_ip = socket.gethostbyname(socket.gethostname())
+        except OSError:
+            lan_ip = None
+        if lan_ip:
+            print(f"De pe telefon (aceeași rețea Wi-Fi): http://{lan_ip}:{port}/")
     if mode == "cloud":
         print(
             "Mod cloud: conturi, upload și coadă de randare. "

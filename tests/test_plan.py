@@ -318,6 +318,35 @@ def test_plan_prefers_highlighted_windows_away_from_clip_edges() -> None:
     assert len(set(in_points)) == len(in_points)
 
 
+def test_manual_clip_order_is_exact_and_validated() -> None:
+    scan = make_scan([6.0, 6.0, 6.0])
+    cfg = base_cfg(target=6.0, every=2, tolerance=1.0)
+    cfg["timeline"]["clip_order"] = ["clip03.mp4", "clip01.mp4"]
+    plan = build_plan(scan, make_beats(0.5, 20.0), cfg)
+    assert plan["clips"]["manual_order"] is True
+    assert plan["clips"]["order"] == ["clip03.mp4", "clip01.mp4"]
+    assert [seg["clip"] for seg in plan["segments"][:2]] == ["clip03.mp4", "clip01.mp4"]
+    assert plan["timeline"]["order"] == "manual"
+    assert any("nu au fost alese manual" in w for w in plan["diagnostics"]["warnings"])
+
+    # Repeats are collapsed with a warning; unknown names are a hard error.
+    cfg["timeline"]["clip_order"] = ["clip02.mp4", "clip02.mp4"]
+    repeated = build_plan(scan, make_beats(0.5, 20.0), cfg)
+    assert repeated["clips"]["order"] == ["clip02.mp4"]
+    assert any("de mai multe ori" in w for w in repeated["diagnostics"]["warnings"])
+
+    cfg["timeline"]["clip_order"] = ["clip02.mp4", "lipsa.mp4"]
+    with pytest.raises(FramaFluxError, match="nu există în folder"):
+        build_plan(scan, make_beats(0.5, 20.0), cfg)
+
+    from framaflux.cli import build_parser
+
+    args = build_parser().parse_args(
+        ["plan", "clips", "--music", "song.mp3", "--clip-order", "b.mp4,a.mp4"]
+    )
+    assert args.clip_order == "b.mp4,a.mp4"
+
+
 def _non_overlapping(windows: list[tuple[float, float]]) -> bool:
     import itertools
 

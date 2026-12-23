@@ -42,6 +42,13 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 - **O filmare sau mai multe** — folderul poate avea un singur video filmat
   cap-coadă sau 2–10 filmări: planul ia bucăți diferite, cât mai puțin
   suprapuse, din fiecare, pe ritmul piesei. Nu trebuie să tai tu clipurile.
+- **Alegi tu clipurile** — implicit planul alege cele mai potrivite, dar poți da
+  exact lista și ordinea: în Studio (bifezi clipurile din folder și le ordonezi
+  cu ↑/↓) sau din CLI (`--clip-order "clip3.mp4,clip1.mp4"`). Restul clipurilor
+  nu intră în montaj.
+- **Și de pe telefon** — pornești `framaflux studio --host 0.0.0.0` pe calculator
+  și deschizi adresa din rețeaua locală pe telefon (aceeași rețea Wi-Fi); încărcarea
+  clipurilor și piesei merge din browserul mobil, iar interfața e responsive.
 - **Selecție dintr-un folder mare** — câmpul **Clipuri folosite** din Studio (sau
   `framaflux plan --clips 65`, respectiv `target_clips` în config) păstrează din
   132 de cadre doar cele mai potrivite 60–70, în ordinea filmării; restul sunt
@@ -114,7 +121,7 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 165 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 167 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -419,6 +426,7 @@ Opțiuni utile la `plan`:
 | `--cut-mode music` | `music` | Ritm automat după muzică (accente, schimbări, energie) |
 | `--cut-mode fixed --every 2` | 2 bătăi | Ritm fix, la fiecare N bătăi (alternativă) |
 | `--order chronological` | `chronological` | Ordine după ora filmării din metadate; fallback `folder` |
+| `--clip-order "b.mp4,a.mp4"` | — | Ordinea exactă aleasă de tine; ignoră selecția automată |
 | `--fade-out 1.5` | 1.5 s | Fade-out pentru soundtrack |
 | `--lufs -14` | -14 LUFS | Ținta de volum |
 | `--width 1080 --height 1920 --fps 30` | 1080×1920 (9:16), 30 fps | Formatul de ieșire; pentru orizontal: `--width 1920 --height 1080` |

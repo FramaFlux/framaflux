@@ -1136,6 +1136,32 @@ def test_subtitle_default_style_endpoint(
     assert bad.status_code == 422
 
 
+def test_manual_clip_selection_and_folder_listing(
+    client: TestClient, tmp_path: Path
+) -> None:
+    folder, music = _make_sources(tmp_path)
+    listing = client.get("/api/folder/videos", params={"folder": str(folder)})
+    assert listing.status_code == 200
+    assert listing.json()["videos"] == ["clip1.mp4", "clip2.mp4", "clip3.mp4"]
+    missing = client.get("/api/folder/videos", params={"folder": str(tmp_path / "missing")})
+    assert missing.status_code == 400
+
+    created = client.post(
+        "/api/projects/local",
+        json={
+            "folder": str(folder),
+            "music": str(music),
+            "settings": {**SETTINGS, "clip_order": ["clip3.mp4", "clip1.mp4"]},
+        },
+    )
+    assert created.status_code == 200, created.text
+    project = created.json()
+    assert project["settings"]["clip_order"] == ["clip3.mp4", "clip1.mp4"]
+    assert project["plan"]["clips"]["manual_order"] is True
+    assert project["plan"]["clips"]["order"] == ["clip3.mp4", "clip1.mp4"]
+    assert project["plan"]["segments"][0]["clip"] == "clip3.mp4"
+
+
 def test_projects_can_be_pinned_to_the_top(client: TestClient, tmp_path: Path) -> None:
     folder, music = _make_sources(tmp_path)
     ids = []
