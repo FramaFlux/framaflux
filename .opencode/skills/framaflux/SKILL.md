@@ -312,7 +312,10 @@ preset and margin), `--margin-v`,
   so the edit can continue in Premiere with the subtitles visible.
   `POST /api/final/projects/{id}/subtitles/regroup` re-splits saved captions
   after sentence ends (button "Reîmparte pe propoziții"), keeping the original
-  word timings - it applies the caption rule to subtitles made before it. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  word timings - it applies the caption rule to subtitles made before it.
+  `GET /api/final/projects/{id}/premiere.zip` bundles the Premiere timeline XML,
+  the editable captions (.ass/.srt/.json), the burned MP4 (or the source) and a
+  short readme - one download that moves the whole final to another machine. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused

@@ -6,9 +6,11 @@ drive the real FastAPI routes, background threads and on-disk project state.
 
 from __future__ import annotations
 
+import io
 import json
 import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -325,6 +327,19 @@ def test_final_local_project_flow_matches_naming_and_guards(
     assert b"<xmeml" in premiere.content
     assert b"<marker>" in premiere.content
     assert "colindatori-sc-96-final.xml" in premiere.headers["content-disposition"]
+
+    # One-click Premiere package: XML + editable captions + the MP4.
+    package = client.get(f"/api/final/projects/{project_id}/premiere.zip")
+    assert package.status_code == 200
+    assert package.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(package.content)) as archive:
+        names = archive.namelist()
+        assert "colindatori-sc-96 final.xml" in names
+        assert "colindatori-sc-96 final_subtitrare.srt" in names
+        assert "colindatori-sc-96 final_subtitrare.ass" in names
+        assert "CITESTE.txt" in names
+        assert any(name.endswith(".mp4") for name in names)
+        assert b"<xmeml" in archive.read("colindatori-sc-96 final.xml")
 
     # Frame preview: one source frame with the current ASS burned, no full render.
     class _PreviewProc:

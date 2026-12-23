@@ -83,7 +83,10 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   întrebare închide captionul curent: următorul cuvânt (probabil alt vorbitor)
   începe un alineat nou. Pe subtitrările deja generate, butonul „Reîmparte pe
   propoziții" aplică regula păstrând timpii pe cuvinte. Din subtitrările finale poți descărca și un **XML pentru
-  Premiere** (videoul pe V1, sunetul pe A1, un marker pe fiecare subtitrare).
+  Premiere** (videoul pe V1, sunetul pe A1, un marker pe fiecare subtitrare)
+  sau un **Pachet Premiere (ZIP)** cu XML-ul, captions editabile (ASS/SRT/JSON),
+  MP4-ul final și instrucțiuni — tot ce trebuie ca să continui în Premiere pe
+  alt calculator.
 - **Efecte și titluri** — flash, zoom punch-in și titlu animat, puse pe bătaie și
   randate cu HyperFrames (HTML → MP4); proiectul HyperFrames generat rămâne
   editabil. `framaflux effects <plan.json>`, `framaflux render <plan.json> --effects`

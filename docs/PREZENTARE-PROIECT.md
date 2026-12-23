@@ -427,6 +427,8 @@ framaflux/
 
 27. ~~Reîmpărțire pe propoziții pentru subtitrările deja făcute: `POST .../subtitles/regroup`, helper comun `_rewrite_final_captions` cu editarea manuală, buton în editor; test nou.~~ ✅ Regula se aplică și pe captions-urile vechi, fără să piardă corecturile.
 
+28. ~~Pachet Premiere: `GET /api/final/projects/{id}/premiere.zip` cu XML, captions ASS/SRT/JSON, MP4 final și instrucțiuni, link în Studio.~~ ✅ Un singur fișier duce totul în Premiere, pe orice calculator.
+
 ---
 
 ## 16. Glosar

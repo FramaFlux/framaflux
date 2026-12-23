@@ -1653,11 +1653,18 @@
         link("#finalSubSrt", sub.srt_url, outputs.srt || "subtitrari.srt");
         link("#finalSubJson", sub.json_url, outputs.json || "subtitrari.json");
         const premiereXml = $("#finalPremiereXml");
+        const premiereZip = $("#finalPremiereZip");
         if (premiereXml && state.final?.id) {
           premiereXml.href = authUrl(
             `/api/final/projects/${encodeURIComponent(state.final.id)}/premiere.xml`
           );
           premiereXml.setAttribute("download", `${outputs.label || "final"}.xml`);
+        }
+        if (premiereZip && state.final?.id) {
+          premiereZip.href = authUrl(
+            `/api/final/projects/${encodeURIComponent(state.final.id)}/premiere.zip`
+          );
+          premiereZip.setAttribute("download", `${outputs.label || "final"}_premiere.zip`);
         }
         fillCuePreview($("#finalSubCues"), $("#finalSubNote"), sub.cues || [], sub.cues_total, style);
         renderFinalCueEditor(sub);

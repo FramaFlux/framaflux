@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextvars
 import importlib.util
+import io
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import time
 import unicodedata
 import uuid
 import webbrowser
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -2533,6 +2535,70 @@ def create_app(
             content=xml_text,
             media_type="application/xml; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.get("/api/final/projects/{project_id}/premiere.zip")
+    def final_premiere_package(project_id: str) -> Response:
+        """Everything Premiere needs: timeline XML, editable captions and the MP4."""
+        project = final_store.read(project_id)
+        video = project.get("video") or {}
+        source = Path(str(video.get("path") or ""))
+        if not source.is_file():
+            raise HTTPException(status_code=404, detail="Videoul sursă nu mai este disponibil.")
+        subs = project.get("subtitles") or {}
+        outputs = project.get("outputs") or {}
+        label = str(outputs.get("label") or project.get("name") or source.stem)
+        try:
+            xml_text = build_final_fcp7_xml(
+                source,
+                name=label,
+                width=int(video.get("width") or 1920),
+                height=int(video.get("height") or 1080),
+                fps=round(float(video.get("fps") or 30)) or 30,
+                duration=float(video.get("duration") or 0),
+                cues=subs.get("cues") or [],
+                audio_info=probe_clip_audio(source),
+            )
+        except FramaFluxError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        project_dir = final_store.project_dir(project_id)
+        render = project.get("render") or {}
+        burned = Path(str((render.get("result") or {}).get("output") or ""))
+        include_burned = burned.is_file() and not render.get("stale")
+        instructions = [
+            "Pachet Premiere Pro - FramaFlux",
+            "",
+            f"- {label}.xml: timeline FCP7. In Premiere: File > Import (Ctrl+I).",
+            "  Videoul pe V1, sunetul pe A1 si un marker pe fiecare subtitrare.",
+            f"- {label}_subtitrare.srt: captions editabile. Importa-le si trage-le pe o pista de captions.",
+            f"- {label}_subtitrare.ass: subtitrarea karaoke (pentru re-ardere cu FramaFlux).",
+            (
+                f"- {label}_subtitrari.mp4: videoul cu subtitrari arse."
+                if include_burned
+                else f"- {source.name}: videoul sursa (fara subtitrari arse)."
+            ),
+            "",
+            "Originalele nu sunt modificate. Subtitrarea se poate corecta in FramaFlux Studio.",
+        ]
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(f"{label}.xml", xml_text)
+            for suffix in (".ass", ".srt", ".json"):
+                path = project_dir / f"subtitrari{suffix}"
+                if path.is_file():
+                    archive.write(path, f"{label}_subtitrare{suffix}")
+            if include_burned:
+                archive.write(burned, f"{label}_subtitrari.mp4")
+            else:
+                archive.write(source, source.name)
+            archive.writestr("CITESTE.txt", "\n".join(instructions) + "\n")
+        return Response(
+            content=buffer.getvalue(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{slugify(label)}_premiere.zip"'
+            },
         )
 
     @app.get("/api/final/projects/{project_id}/text.txt")
