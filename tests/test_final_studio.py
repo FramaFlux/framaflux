@@ -373,8 +373,10 @@ def test_final_local_project_flow_matches_naming_and_guards(
         assert float(cmd[cmd.index("-ss") + 1]) == pytest.approx(1.0)
         return _PreviewProc()
 
-    monkeypatch.setattr(studio_server.subprocess, "run", fake_preview_run)
-    preview = client.get(f"/api/final/projects/{project_id}/preview.png?t=1.0")
+    # Scoped: later requests (package, export) run real ffprobe subprocesses.
+    with monkeypatch.context() as preview_patch:
+        preview_patch.setattr(studio_server.subprocess, "run", fake_preview_run)
+        preview = client.get(f"/api/final/projects/{project_id}/preview.png?t=1.0")
     assert preview.status_code == 200
     assert preview.headers["content-type"].startswith("image/png")
     assert preview.content.startswith(b"\x89PNG")
@@ -511,6 +513,14 @@ def test_final_local_project_flow_matches_naming_and_guards(
         lambda p: p["render"]["status"] == "done" and p["render"].get("stale") is False,
     )
     assert reburned["video_url"].endswith("/video")
+
+    # After burning, the package also carries a timeline of the subtitled film.
+    package_after = client.get(f"/api/final/projects/{project_id}/premiere.zip")
+    with zipfile.ZipFile(io.BytesIO(package_after.content)) as archive:
+        names = archive.namelist()
+        assert "colindatori-sc-96 final_subtitrari.xml" in names
+        burned_xml = archive.read("colindatori-sc-96 final_subtitrari.xml")
+        assert b"<xmeml" in burned_xml and b"final_subtitrari.mp4" in burned_xml
 
     # Renaming after render changes only the derived output names.
     renamed = client.patch(f"/api/final/projects/{project_id}", json={"name": "colindatori-sc-96 final 2"})

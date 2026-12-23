@@ -1825,6 +1825,14 @@
         $("#finalResultDuration").textContent = fmtDur(result.duration || video.duration);
         $("#finalDownloadBtn").href = authUrl(`${project.download_url}?v=${Date.now()}`);
         $("#finalDownloadBtn").setAttribute("download", outputs.video || "final_subtitrari.mp4");
+        const packageBtn = $("#finalPremierePackageBtn");
+        if (packageBtn) {
+          packageBtn.href = authUrl(`/api/final/projects/${encodeURIComponent(project.id)}/premiere.zip`);
+          packageBtn.setAttribute(
+            "download",
+            `${String(outputs.label || "final")}_premiere.zip`
+          );
+        }
         $("#finalOutputPath").textContent = result.output || "";
         const stats = [
           ["DURATĂ", fmtDur(result.duration || video.duration)],

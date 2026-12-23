@@ -2689,11 +2689,37 @@ def create_app(
         render = project.get("render") or {}
         burned = Path(str((render.get("result") or {}).get("output") or ""))
         include_burned = burned.is_file() and not render.get("stale")
+        burned_xml: str | None = None
+        if include_burned:
+            # A second timeline that already contains the burned film (video +
+            # audio with the subtitles in the image), so the package is complete
+            # after burning too.
+            try:
+                burned_xml = build_final_fcp7_xml(
+                    burned,
+                    name=f"{label} subtitrat",
+                    width=int(video.get("width") or 1920),
+                    height=int(video.get("height") or 1080),
+                    fps=round(float(video.get("fps") or 30)) or 30,
+                    duration=float(video.get("duration") or 0),
+                    cues=subs.get("cues") or [],
+                    audio_info=probe_clip_audio(burned),
+                )
+            except FramaFluxError:
+                burned_xml = None
         instructions = [
             "Pachet Premiere Pro - FramaFlux",
             "",
             "Fisiere:",
             f"- {label}.xml: timeline FCP7 (videoul pe V1, sunetul pe A1, un marker pe fiecare subtitrare).",
+            *(
+                [
+                    f"- {label}_subtitrari.xml: timeline cu filmul deja subtitrat (subtitrari arse in imagine),",
+                    "  pentru cand vrei doar sa montezi/vezi rezultatul.",
+                ]
+                if burned_xml
+                else []
+            ),
             f"- {label}_subtitrare.srt: subtitrarea ca captions editabile.",
             f"- {label}_subtitrare.ass: subtitrarea karaoke (pentru re-ardere cu FramaFlux).",
             (
@@ -2718,6 +2744,8 @@ def create_app(
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(f"{label}.xml", xml_text)
+            if burned_xml:
+                archive.writestr(f"{label}_subtitrari.xml", burned_xml)
             for suffix in (".ass", ".srt", ".json"):
                 path = project_dir / f"subtitrari{suffix}"
                 if path.is_file():
