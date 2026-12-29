@@ -13,7 +13,7 @@
 
 ## 1. Rezumat executiv
 
-**FramaFlux** este un program local care transformă un folder cu 30–40 de clipuri scurte (6–7 secunde fiecare) într-un montaj de aproximativ 60 de secunde, cu tăieturi sincronizate pe ritmul unei piese. Rezultatul este un fișier MP4 gata de distribuit și, opțional, un timeline care se deschide direct în Adobe Premiere Pro.
+**FramaFlux** este un program local care transformă un folder cu clipuri scurte (de la 30–40 până la peste 130) într-un montaj de aproximativ 60 de secunde, cu tăieturi sincronizate pe ritmul unei piese. Când folderul are mai multe cadre decât încap într-un minut, un număr țintă (de exemplu 60–70 din 132) păstrează doar cele mai potrivite, în ordinea filmării. Rezultatul este un fișier MP4 gata de distribuit și, opțional, un timeline care se deschide direct în Adobe Premiere Pro.
 
 Programul este construit pe componente open-source dovedite — FFmpeg pentru prelucrarea video, librosa pentru analiza ritmului, Whisper (faster-whisper) pentru transcriere și libass pentru subtitrări karaoke, iar pentru etapa de efecte HyperFrames — și este controlat din chat printr-un skill dedicat. Nu reinventăm un editor video complet; construim partea care lipsește: **montajul automat, reproductibil și ușor de ajustat**.
 
@@ -231,7 +231,7 @@ ca lumină.
 | **E1. MVP montaj pe ritm** ✅ | `scan`, `beats`, `plan`, `render`, `verify` | MP4 de 55–65 s, tăieturi pe bătaie, audio mixat — verificat pe clipuri sintetice și pe materialul real „Colindători SC 96”: 61,27 s, 39/39 tăieturi pe ritm, 9/9 verificări | 1–2 sesiuni |
 | **E1.5. Studio local** ✅ | Interfață web black & gold + API REST (`framaflux studio`) | Flux complet din browser: surse → plan → randare → verificare, pe localhost | 1 sesiune |
 | **E2. Export Premiere** ✅ | `export-premiere` + buton Studio „Export Premiere XML” + teste | Timeline-ul se importă în Premiere 2019 (confirmat): 40 segmente + 39 marcatoare, tăieturi/durate identice cu planul JSON; piesa pe A1 + sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) | 0,5–1 sesiune |
-| **E3. Chat** ✅ | Skill OpenCode + 6 comenzi (`.opencode/commands/`) + raport de plan Markdown (`framaflux report`, buton Studio „Raport plan”) | Demo end-to-end din chat: plan → raport → aprobare → randare + verificare | 0,5 sesiune |
+| **E3. Chat** ✅ | Skill OpenCode + 7 comenzi (`.opencode/commands/`) + raport de plan Markdown (`framaflux report`, buton Studio „Raport plan”) | Demo end-to-end din chat: plan → raport → aprobare → randare + verificare | 0,5 sesiune |
 | **E4. Subtitrări** ✅ | Whisper cu timp pe cuvânt + catalog fonturi cu diacritice + ASS karaoke/SRT/JSON + burn-in (`framaflux transcribe`, `framaflux subtitles`, `framaflux final`, `framaflux burn`, `framaflux fonts`, `framaflux render --subtitles`, card Studio „Subtitrări după voce” + fluxul Studio „Video final” cu 3 pași opționali + API) | Transcriere locală cu fallback CPU și model implicit `medium`; font ales de utilizator verificat pentru `ă â î ș ț`; culoare de bază + culoare separată pentru cuvântul rostit (3 moduri: karaoke clasic, umplere lină, doar cuvântul activ); ASS ars corect în MP4; pe materialul real „Colindători SC 96”: 2 captions în 2/40 segmente cu vorbire, randare cu subtitrări verificată; pe fluxul „video final”: draft `.txt` editabil, text corectat aliniat 9/9 cuvinte pe voce și MP4 nou `… final_subtitrari.mp4` cu sursa identică bit-cu-bit (probat pe clip audio-video sintetic; videoul real `colindatori-sc-96 final` nu era disponibil local) | 1 sesiune |
 | **E5. Efecte** ✅ | 3 efecte parametrizabile cu HyperFrames | Flash, zoom, titlu — aplicabile pe bătaie (grid-ul planului, cap pe număr, titlu ancorat pe bătaie) | 1–2 sesiuni |
 | **E6. Cloud framaflux.ro** ✅ (local) | Conturi, upload, coadă de randare pe server, același frontend + API în mod `cloud` | Conturi + sesiuni, izolare pe cont, coadă FIFO persistentă — implementate și testate; publicarea pe domeniu rămâne de făcut | După E2–E5 |
@@ -275,7 +275,7 @@ ca lumină.
 ## 10. Calitate și testare
 
 - **Teste unitare** pentru planificare: tăieturi pe bătaie, ritm variat ales după muzică (programare dinamică), selecția ferestrelor interesante, ordine cronologică după metadate, durată totală, refolosirea clipurilor din porțiuni diferite.
-- **146 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + stil din Reels + conturi/coadă cloud + Studio API) trec în acest moment.
+- **169 de teste** automate (unitare + integrare pipeline + raport plan + export Premiere + subtitrări karaoke + flux „video final”/transcriitor + efecte HyperFrames + stil din Reels + conturi/coadă cloud + selecția clipurilor + Studio API) trec în acest moment.
 - **Test de integrare** cu clipuri sintetice (bare de culoare + metronom), fără media cu drepturi.
 - **Verificare automată** a output-ului cu ffprobe: durată, rezoluție, fps, audio, loudness.
 - **`--dry-run`** pentru a vedea planul fără randare.
@@ -385,7 +385,7 @@ framaflux/
 ## 15. Următorii pași imediați
 
 1. ~~Creez repository-ul nou și scheletul proiectului.~~ ✅ `FramaFlux/framaflux` (privat), E0 finalizat.
-2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 103 teste trec.
+2. ~~Rulez `framaflux doctor` și primul test.~~ ✅ 6/6 verificări obligatorii; 103 teste treceau la finalul E1, acum sunt 169.
 3. ~~Implementez pipeline-ul E1.~~ ✅ `scan`, `beats`, `plan`, `render`, `verify`.
 4. ~~Construiesc interfața web locală.~~ ✅ `framaflux studio` — flux complet din browser, testat end-to-end pe material sintetic.
 5. ~~De confirmat vizibilitatea GitHub.~~ ✅ 20 dec 2026: repo public, GitHub Pages activ la <https://framaflux.github.io/framaflux/>.
@@ -395,7 +395,7 @@ framaflux/
 9. ~~E2 — export Premiere FCP7 XML: `export-premiere`, endpoint Studio, butoane în interfață, 12 teste noi.~~ ✅ Import confirmat în Premiere 2019: timeline cu piesa pe A1 și sunetul original al fiecărui clip pe A2 (pe mute, activabil individual).
 10. ~~E3 — comenzi din chat + raport de plan: skill OpenCode, comenzi (`/montaj`, `/planifica`, `/randeaza`, `/premiere`, `/verifica`), `framaflux report`, endpoint Studio și buton „Raport plan”, 6 teste noi.~~ ✅ Raport real generat pentru „Colindători SC 96” (40 segmente, 39/39 tăieturi pe ritm).
 11. ~~E4 — subtitrări karaoke cu Whisper: `framaflux fonts`, `framaflux subtitles`, `framaflux render --subtitles`, card Studio „Subtitrări după voce”, API `/api/fonts` + `/api/projects/{id}/subtitles`, 3 moduri de evidențiere, ASS/SRT/JSON, 16 teste noi.~~ ✅ Catalog cu 130 de familii (96 cu toate diacriticele românești), ASS karaoke verificat cu libass, randare reală cu subtitrări arse pentru „Colindători SC 96”.
-12. ~~E4 revizuit — flux „video final” după Premiere + transcriitor local standalone: `framaflux transcribe`, `framaflux final`, `framaflux burn`, `final.py` (draft `.txt`, alinierea textului corectat pe vorbire, nume derivate `<nume> final_subtitrari.*`, sursă neatinsă), Studio cu două moduri („Montaj pe ritm” și „Video final”, 3 pași opționali, text editabil nesalvat, descărcări, job-uri în fundal), API `/api/final/*`, model implicit `medium`, 22 teste noi.~~ ✅ 103 teste trec; probă reală pe clip audio-video sintetic: draft `small` → text corectat aliniat 9/9 → `colindatori-sc-96 final_subtitrari.mp4`, sursă identică bit-cu-bit; pe videoul real `colindatori-sc-96 final` (care nu era disponibil local) fluxul se rulează direct din Studio sau CLI.
+12. ~~E4 revizuit — flux „video final” după Premiere + transcriitor local standalone: `framaflux transcribe`, `framaflux final`, `framaflux burn`, `final.py` (draft `.txt`, alinierea textului corectat pe vorbire, nume derivate `<nume> final_subtitrari.*`, sursă neatinsă), Studio cu două moduri („Montaj pe ritm” și „Video final”, 3 pași opționali, text editabil nesalvat, descărcări, job-uri în fundal), API `/api/final/*`, model implicit `medium`, 22 teste noi.~~ ✅ Atunci 103 teste treceau (acum 169); probă reală pe clip audio-video sintetic: draft `small` → text corectat aliniat 9/9 → `colindatori-sc-96 final_subtitrari.mp4`, sursă identică bit-cu-bit; pe videoul real `colindatori-sc-96 final` (care nu era disponibil local) fluxul se rulează direct din Studio sau CLI.
 
 13. ~~E5 — efecte și titluri cu HyperFrames: `effects.py` (flash, zoom punch-in, titlu animat pe bătaie), `framaflux effects`, `framaflux render --effects`, cardul Studio „Efecte pe bătaie”, API `/api/projects/{id}/effects` + `effects.json`/`effects.html`, GSAP local în pachet, 20 de teste noi pentru efecte + 2 de Studio.~~ ✅ Proiect HyperFrames generat și randat real end-to-end (320×180, 3 s: flash + zoom + titlu, sunetul randării de bază remuxat); ieșirea primește sufixul `_efecte`.
 
@@ -436,6 +436,12 @@ framaflux/
 31. ~~De pe telefon: `studio --host 0.0.0.0` afișează adresa LAN, interfața responsive merge în browserul mobil cu upload.~~ ✅
 
 32. ~~Strat de subtitrare pe V2: `overlay.mov` (ProRes 4444 transparent, cache) + `premiere-overlay.xml` (V1 video, V2 subtitrare, A1 audio), linkuri în Studio; test real pe proiect.~~ ✅ Subtitrarea apare ca pistă separată în Premiere, peste film.
+
+33. ~~Selecție automată dintr-un folder mare: câmpul „Clipuri folosite” (`target_clips` / `--clips N`) clasifică clipurile după interesul celei mai bune ferestre, păstrează cele mai potrivite N în ordinea filmării și construiește N segmente când ritmul permite; clipurile prea scurte sunt sărite cu avertisment, cele fără analiză completează selecția în ordine.~~ ✅ Cu 132 de cadre și țintă 60–70, montajul folosește doar cadrele alese, restul rămân neatinse în folder.
+
+34. ~~Editor de subtitrări în Studio: text și timpi la milisecundă, adăugare/ștergere rânduri, regrupare pe propoziții, restilizare fără pierderea corecturilor, pachet Premiere (XML + captions + MP4 + instrucțiuni) într-un singur ZIP.~~ ✅ Corecturile se pot face direct în interfață, iar pachetul se deschide în Premiere.
+
+35. ~~Deploy cloud documentat: `Dockerfile`, `docker-compose.yml`, `docker-compose.prod.yml` cu Caddy HTTPS și ghid pentru VPS (Hostinger / subdomeniu propriu); modul `cloud` testat local cu autentificare, izolare pe cont și coadă FIFO.~~ ✅ Publicarea efectivă pe domeniu rămâne de făcut când există accesul la server și DNS.
 
 ---
 
