@@ -1328,6 +1328,7 @@
     const flashEnabled = Boolean($("#fxFlash")?.checked);
     const zoomEnabled = Boolean($("#fxZoom")?.checked);
     const titleEnabled = Boolean($("#fxTitle")?.checked);
+    const transitionEnabled = Boolean($("#fxTransition")?.checked);
     return {
       enabled: true,
       flash: {
@@ -1359,6 +1360,16 @@
         color: "#F5F1E8",
         accent: "#D4AF37",
         uppercase: false,
+      },
+      transitions: {
+        enabled: transitionEnabled,
+        style: $("#fxTransitionStyle")?.value || "auto",
+        duration: Math.min(1.6, Math.max(0.12, num($("#fxTransitionDuration")?.value, 0.45))),
+        intensity: Math.min(2, Math.max(0.2, num($("#fxTransitionIntensity")?.value, 1))),
+        at: $("#fxTransitionAt")?.value || "cuts",
+        every_beats: 4,
+        max_count: 0,
+        seed: 0,
       },
     };
   };
@@ -2736,6 +2747,10 @@
     $("#replanBtn").addEventListener("click", replan);
     $("#montageReplanBtn").addEventListener("click", montageReplan);
     $("#fxEnabled")?.addEventListener("change", updateRenderButton);
+    $("#fxTransition")?.addEventListener("change", () => {
+      if ($("#fxTransition").checked && $("#fxEnabled")) $("#fxEnabled").checked = true;
+      updateRenderButton();
+    });
     bindPositionSlider("#finalPosition", "#finalPositionY", "#finalPositionYValue", "finalPositionYDirty");
     $("#backToSourceBtn").addEventListener("click", resetToSource);
     $("#backToPlanBtn").addEventListener("click", () => {

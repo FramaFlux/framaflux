@@ -53,6 +53,7 @@ framaflux subtitles output/<slug>_plan.json         # legacy plan flow: Whisper 
 framaflux render output/<slug>_plan.json            # MP4 + automatic verify (clean, no captions)
 framaflux render output/<slug>_plan.json --subtitles  # burn-in the generated ASS and verify again
 framaflux effects output/<slug>_plan.json           # HyperFrames effects + title on the beat (E5)
+framaflux effects output/<slug>_plan.json --transitions  # optional trend transitions between clips
 framaflux render output/<slug>_plan.json --effects  # render, then apply the HyperFrames effects
 framaflux verify output/<slug>_60s.mp4 --plan output/<slug>_plan.json
 framaflux export-premiere output/<slug>_plan.json   # FCP7 XML for Premiere
@@ -73,8 +74,9 @@ Chat commands (`.opencode/commands/`) run these from natural language:
   optional local draft (`transcribe`), align the corrected text to speech, burn
   `<label>_subtitrari.mp4` (source untouched).
 - `/efecte [plan.json] [opțiuni]` — beat-synced effects and titles with
-  HyperFrames (flash, punch-in zoom, animated title); shows the generated
-  project and renders optionally. (Style extraction is CLI: `framaflux style`.)
+  HyperFrames (flash, punch-in zoom, animated title) plus optional trend
+  transitions on request (`--transitions`); shows the generated project and
+  renders optionally. (Style extraction is CLI: `framaflux style`.)
 - `/premiere [plan.json]` — export the Premiere FCP7 XML timeline.
 - `/verifica [video.mp4] [plan.json]` — verify a rendered MP4.
 
@@ -396,6 +398,8 @@ framaflux effects <plan.json> --video base.mp4 -o out.mp4
 framaflux effects <plan.json> --no-flash --zoom-scale 1.15 \
   --text "Crăciun fericit" --subtitle "FramaFlux" --title-beat 4 \
   --flash-on cuts --flash-every 2 --quality draft
+framaflux effects <plan.json> --transitions --transition-style glitch \
+  --transition-at cuts --transition-duration 0.45 --transition-intensity 1.0
 framaflux render <plan.json> --effects                 # render, then apply the plan's effects
 ```
 
@@ -410,7 +414,8 @@ framaflux render <plan.json> --effects                 # render, then apply the 
 - **Editable HyperFrames project** — `output/<slug>_efecte/` holds `index.html`
   (root `data-composition-id="main"` with `data-width/height/fps/duration`, a
   paused GSAP timeline registered in `window.__timelines["main"]`, one
-  `#stage` wrapper with the base video, `#flash`, and `#title` with
+  `#stage` wrapper with the base video, `#flash`, `#title` and, only when
+  transitions use those styles, `#leak`/`#glitch` overlays, all with
   `data-start`/`data-duration`), `effects.json` (options, cues, paths),
   `hyperframes.json`, `meta.json` and `assets/base.mp4` + `assets/gsap.min.js`
   (GSAP is bundled locally, no network). Open it with
@@ -427,14 +432,37 @@ framaflux render <plan.json> --effects                 # render, then apply the 
   max 8; zoom ×1.08, 0.32 s, every 2 beats, max 12; title 2.5 s, centered,
   Playfair Display 96 px, `#F5F1E8` with `#D4AF37` accent. Ranges are validated
   (e.g. intensity 0–1, zoom 1.01–2, title duration 0.21–60 s).
+- **Trend transitions (opt-in only)** — `effects.transitions` is disabled by
+  default (`enabled: false`); the rest of the pipeline behaves exactly as
+  before unless it is enabled. Eight self-contained local styles (no paid
+  assets): `whip` (fast pan + skew/blur), `zoomblur` (zoom-through + blur),
+  `glitch` (digital jitter + cyan/magenta bands), `lightleak` (warm gradient
+  leak), `spin` (rotate + scale pump), `shake` (jitter), `blur` (focus pull),
+  `slide` (vertical slide). Options: `style` `auto` (cycles styles
+  deterministically with `seed`) or one style, `at` `cuts|beats|both`, `duration`
+  0.12–1.6 s (default 0.45), `intensity` 0.2–2.0 (default 1.0), `every_beats`
+  (default 4), `max_count` (0 = all), `seed` (default 0). Windows are centred
+  on cuts/beats, clamped at timeline edges, kept non-overlapping and skip zoom
+  punch-ins that would fight over `#stage`. CLI on `effects` (and `render
+  --effects` when the plan/options include transitions): `--transitions`,
+  `--transition-style`, `--transition-at`, `--transition-duration`,
+  `--transition-intensity`, `--transition-every`, `--transition-max`,
+  `--transition-seed`. Cues use `effect: "transition"` with `style`, `time`,
+  `cut_time`, `end`, `duration`, `intensity` and beat fields; the HTML adds
+  `#leak`/`#glitch` overlay clips (track-index 3/4, `mix-blend-mode: screen`)
+  and GSAP `fromTo` tweens on `#stage`/overlays with explicit resets.
 - **Studio** — "Efecte pe bătaie" card in the Plan step of the **Slideshow** workflow (enable for render,
   flash/zoom/title toggles, title text/duration, flash color/intensity, zoom
-  scale, flash spacing). The render request takes
-  `effects: {enabled, flash, zoom, title}`; `POST /api/projects/{id}/effects`
-  builds the project for an already rendered video and
-  `GET /api/projects/{id}/effects.json|.html` downloads it. Render refuses
+  scale, flash spacing) plus the optional "Tranziții în trend" block
+  (`#fxTransition` unchecked by default, style/placement/duration/intensity;
+  checking it enables "Aplică la randare"). The render request takes
+  `effects: {enabled, flash, zoom, title, transitions}`; `POST
+  /api/projects/{id}/effects` builds the project for an already rendered video
+  and `GET /api/projects/{id}/effects.json|.html` downloads it. Render refuses
   effects with 422 (invalid/none active) or 503 (HyperFrames missing) and
-  replanning drops the effects project.
+  replanning drops the effects project. `/api/defaults` exposes `effect_names`,
+  `effects` (including `transitions` defaults), `transition_styles`,
+  `transition_style_choices` and `transition_placements`.
 
 Cloud mode (E6) — `framaflux studio --mode cloud` (or `FRAMAFLUX_STUDIO_MODE=cloud`):
 

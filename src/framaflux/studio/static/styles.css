@@ -1396,6 +1396,16 @@ h1 {
 }
 .effects-grid .check-line { min-height: 42px; align-items: center; }
 .effects-grid .field { margin: 0; }
+.effects-subhead {
+  grid-column: 1 / -1;
+  margin: 8px 0 -4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-pale);
+}
+.effects-subhead span { opacity: 0.65; letter-spacing: 0.06em; }
 .effects-card .field-hint { margin-top: 14px; }
 .effects-card .field-hint code { font-family: var(--mono); font-size: 11px; color: var(--gold-pale); }
 

@@ -1,10 +1,13 @@
-"""Beat-synced effects and titles rendered with HyperFrames (E5).
+"""Beat-synced effects, trend transitions and titles rendered with HyperFrames (E5).
 
-Three parameterizable effects, all placed on the beat grid of the plan:
+Three parameterizable beat effects plus an optional on-demand transition pack:
 
-``flash``   a short color flash (gold by default) on selected beats;
-``zoom``    a punch-in zoom on selected beats;
-``title``   an animated opening title / hook with an optional subtitle.
+``flash``        a short color flash (gold by default) on selected beats;
+``zoom``         a punch-in zoom on selected beats;
+``title``        an animated opening title / hook with an optional subtitle;
+``transitions`` ; optional trend transitions centred on the cuts between clips
+                 (whip pan, zoom blur, glitch, light leak, spin, shake, blur
+                 dissolve, vertical slide), off by default.
 
 The effects are authored as a real HyperFrames composition (HTML + GSAP) that
 stays editable and re-renderable, then rendered with the ``hyperframes`` CLI
@@ -33,7 +36,19 @@ from .plan import validate_plan
 from .subtitles import normalize_color
 
 EFFECTS_VERSION = 1
-EFFECT_NAMES = ("flash", "zoom", "title")
+EFFECT_NAMES = ("flash", "zoom", "title", "transitions")
+TRANSITION_STYLES = (
+    "whip",
+    "zoomblur",
+    "glitch",
+    "lightleak",
+    "spin",
+    "shake",
+    "blur",
+    "slide",
+)
+TRANSITION_STYLE_CHOICES = ("auto", *TRANSITION_STYLES)
+TRANSITION_PLACEMENTS = ("cuts", "beats", "both")
 TITLE_POSITIONS = ("top", "center", "bottom")
 EFFECT_BEAT_MODES = ("beats", "cuts", "accents")
 HYPERFRAMES_PACKAGE = "hyperframes"
@@ -76,6 +91,17 @@ DEFAULT_EFFECTS: dict[str, Any] = {
         "color": DEFAULT_TITLE_COLOR,
         "accent": DEFAULT_ACCENT_COLOR,
         "uppercase": False,
+    },
+    # Optional trend transition pack, applied only on request (off by default).
+    "transitions": {
+        "enabled": False,
+        "style": "auto",
+        "duration": 0.45,
+        "intensity": 1.0,
+        "at": "cuts",
+        "every_beats": 4,
+        "max_count": 0,
+        "seed": 0,
     },
 }
 
@@ -145,6 +171,9 @@ def normalize_effects(options: dict[str, Any] | None = None) -> dict[str, Any]:
     flash = _merge_section(DEFAULT_EFFECTS["flash"], raw.get("flash"))
     zoom = _merge_section(DEFAULT_EFFECTS["zoom"], raw.get("zoom"))
     title = _merge_section(DEFAULT_EFFECTS["title"], raw.get("title"))
+    transitions = _merge_section(
+        DEFAULT_EFFECTS["transitions"], raw.get("transitions")
+    )
 
     flash_text = str(flash.get("color") or DEFAULT_FLASH_COLOR)
     title_text = str(title.get("color") or DEFAULT_TITLE_COLOR)
@@ -218,6 +247,51 @@ def normalize_effects(options: dict[str, Any] | None = None) -> dict[str, Any]:
             "color": normalize_color(title_text, "culoarea titlului"),
             "accent": normalize_color(accent_text, "culoarea de accent a titlului"),
             "uppercase": bool(title.get("uppercase", False)),
+        },
+        "transitions": {
+            "enabled": bool(transitions.get("enabled", False)),
+            "style": _choice(
+                transitions.get("style"),
+                "auto",
+                TRANSITION_STYLE_CHOICES,
+                "stilul tranzițiilor",
+            ),
+            "duration": _number(
+                transitions.get("duration"), 0.45, 0.12, 1.6, "durata tranzițiilor"
+            ),
+            "intensity": _number(
+                transitions.get("intensity"), 1.0, 0.2, 2.0, "intensitatea tranzițiilor"
+            ),
+            "at": _choice(
+                transitions.get("at"),
+                "cuts",
+                TRANSITION_PLACEMENTS,
+                "locul tranzițiilor (at)",
+            ),
+            "every_beats": _number(
+                transitions.get("every_beats"),
+                4,
+                1,
+                64,
+                "tranziții la fiecare N bătăi",
+                integer=True,
+            ),
+            "max_count": _number(
+                transitions.get("max_count"),
+                0,
+                0,
+                500,
+                "numărul maxim de tranziții",
+                integer=True,
+            ),
+            "seed": _number(
+                transitions.get("seed"),
+                0,
+                0,
+                9999,
+                "sămânța tranzițiilor",
+                integer=True,
+            ),
         },
     }
 
@@ -336,10 +410,126 @@ def _nearest_beat(
     return chosen[0], chosen[1], round(abs(chosen[1] - moment), 4)
 
 
+def _cut_times(plan: dict[str, Any], duration: float) -> list[float]:
+    """Interior cut times (timeline_start of each segment after the first)."""
+    cuts: list[float] = []
+    for seg in plan.get("segments") or []:
+        try:
+            start = float(seg.get("timeline_start", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if 1e-3 < start < duration - 1e-3:
+            value = round(start, 4)
+            if value not in cuts:
+                cuts.append(value)
+    return sorted(cuts)
+
+
+def _limit_transition_events(events: list[float], max_count: int) -> list[float]:
+    if max_count <= 0 or len(events) <= max_count:
+        return events
+    if max_count == 1:
+        return [events[len(events) // 2]]
+    step = (len(events) - 1) / (max_count - 1)
+    selected: list[float] = []
+    for index in range(max_count):
+        item = events[round(index * step)]
+        if item not in selected:
+            selected.append(item)
+    return selected
+
+
+def _transition_events(
+    plan: dict[str, Any], cfg: dict[str, Any], beats: list[tuple[int, float, float]], duration: float
+) -> list[float]:
+    at = str(cfg.get("at") or "cuts")
+    events: list[float] = []
+    cuts = _cut_times(plan, duration) if at in ("cuts", "both") else []
+    events.extend(cuts)
+    if at in ("beats", "both"):
+        every = max(1, int(cfg.get("every_beats") or 1))
+        for _index, moment, _energy in beats[::every]:
+            if moment <= 0.02 or moment >= duration - 0.02:
+                continue
+            if any(abs(moment - cut) < 0.3 for cut in cuts):
+                continue
+            if all(abs(moment - existing) > 0.05 for existing in events):
+                events.append(round(moment, 4))
+    return sorted(set(events))
+
+
+def _select_transition_cues(
+    plan: dict[str, Any],
+    cfg: dict[str, Any],
+    beats: list[tuple[int, float, float]],
+    duration: float,
+    fps: int,
+    fallback_used: bool,
+) -> list[dict[str, Any]]:
+    """Centre an optional trend transition on each selected cut / beat."""
+    events = _limit_transition_events(
+        _transition_events(plan, cfg, beats, duration), int(cfg["max_count"])
+    )
+    wanted = float(cfg["duration"])
+    seed = int(cfg["seed"])
+    previous_end = -1.0
+    auto_index = 0
+    cues: list[dict[str, Any]] = []
+    for moment in events:
+        half = min(wanted / 2.0, moment, duration - moment)
+        if previous_end >= 0:
+            half = min(half, max(0.0, (moment - previous_end - 0.04) / 2.0))
+        if half < 0.06:
+            continue
+        start = moment - half
+        end = moment + half
+        style = cfg["style"]
+        if style == "auto":
+            style = TRANSITION_STYLES[(auto_index + seed) % len(TRANSITION_STYLES)]
+        auto_index += 1
+        beat_index, beat_time, deviation = _nearest_beat(beats, moment)
+        energy = 0.0
+        if beat_index is not None:
+            for item in beats:
+                if item[0] == beat_index:
+                    energy = item[2]
+                    break
+        cues.append(
+            {
+                "effect": "transition",
+                "style": style,
+                "time": round(start, 4),
+                "cut_time": round(moment, 4),
+                "end": round(end, 4),
+                "duration": round(end - start, 4),
+                "intensity": cfg["intensity"],
+                "beat_index": beat_index,
+                "beat_time": beat_time,
+                "beat_deviation": deviation,
+                "on_beat": bool(
+                    deviation is not None and deviation <= (1.0 / fps + 1e-6)
+                ),
+                "beat_energy": round(energy, 4),
+                "fallback_grid": fallback_used,
+            }
+        )
+        previous_end = end
+    return cues
+
+
+def _overlaps_window(
+    start: float, end: float, windows: list[tuple[float, float]], margin: float = 0.02
+) -> bool:
+    return any(
+        start < window_end + margin and end > window_start - margin
+        for window_start, window_end in windows
+    )
+
+
 def select_effects_cues(
     plan: dict[str, Any], options: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
-    """Place flash, zoom and title cues on the plan's beat grid."""
+    """Place flash, zoom, title and optional transition cues on the plan."""
     validate_plan(plan)
     normalized = normalize_effects(options)
     if not normalized["enabled"]:
@@ -355,6 +545,13 @@ def select_effects_cues(
         beats = _fallback_beats(plan, duration)
 
     cues: list[dict[str, Any]] = []
+    transitions_cfg = normalized["transitions"]
+    transition_cues = (
+        _select_transition_cues(plan, transitions_cfg, beats, duration, fps, fallback_used)
+        if transitions_cfg["enabled"]
+        else []
+    )
+    transition_windows = [(cue["time"], cue["end"]) for cue in transition_cues]
 
     for name in ("flash", "zoom"):
         cfg = normalized[name]
@@ -369,6 +566,11 @@ def select_effects_cues(
             index, moment, energy = item
             if moment < last_end - 1e-6:
                 # Never overlap two tweens on the same element.
+                continue
+            if name == "zoom" and _overlaps_window(
+                moment, moment + fitted, transition_windows
+            ):
+                # Transitions drive #stage transforms; keep zoom punch-ins clear.
                 continue
             cue: dict[str, Any] = {
                 "effect": name,
@@ -435,7 +637,8 @@ def select_effects_cues(
                     }
                 )
 
-    order = {"title": 0, "flash": 1, "zoom": 2}
+    cues.extend(transition_cues)
+    order = {"title": 0, "flash": 1, "zoom": 2, "transition": 3}
     cues.sort(key=lambda cue: (cue["time"], order.get(cue["effect"], 9)))
     return cues
 
@@ -452,6 +655,455 @@ def _fit_duration(time_at: float, wanted: float, total: float) -> float | None:
 
 def _js_num(value: float) -> str:
     return f"{float(value):.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def _js_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return _js_num(float(value))
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _js_object(values: dict[str, Any]) -> str:
+    return (
+        "{ "
+        + ", ".join(f"{key}: {_js_value(value)}" for key, value in values.items())
+        + " }"
+    )
+
+
+def _tween_from_to(
+    selector: str,
+    from_values: dict[str, Any],
+    to_values: dict[str, Any],
+    start: float,
+    duration: float,
+    ease: str,
+) -> str:
+    inner = ", ".join(f"{key}: {_js_value(value)}" for key, value in to_values.items())
+    inner += f', duration: {_js_num(duration)}, ease: "{ease}", immediateRender: false'
+    return (
+        f'      tl.fromTo("{selector}", {_js_object(from_values)}, '
+        f"{{ {inner} }}, {_js_num(start)});"
+    )
+
+
+def _set_props(selector: str, values: dict[str, Any], at: float) -> str:
+    return f'      tl.set("{selector}", {_js_object(values)}, {_js_num(at)});'
+
+
+# Deterministic jitter offsets shared by the glitch and shake transitions.
+_JITTER_PATTERN = (
+    (-1.0, 0.8),
+    (0.85, -0.7),
+    (-0.65, 0.55),
+    (0.95, -0.45),
+    (-0.55, 0.75),
+    (0.7, -0.85),
+    (-0.9, 0.4),
+    (0.6, 0.6),
+)
+_GLITCH_FILTERS = (
+    "contrast(1.25) saturate(1.75) hue-rotate(18deg) blur(0px)",
+    "contrast(1.15) saturate(1.9) hue-rotate(-22deg) blur(0px)",
+)
+_GLITCH_REST = "contrast(1) saturate(1) hue-rotate(0deg) blur(0px)"
+
+
+def _transition_script(
+    transition_cues: list[dict[str, Any]], width: int, height: int
+) -> str:
+    """GSAP timeline fragments for the optional trend transitions."""
+    lines: list[str] = []
+    for index, cue in enumerate(transition_cues):
+        style = str(cue.get("style") or "whip")
+        start = float(cue["time"])
+        cut = float(cue["cut_time"])
+        end = float(cue["end"])
+        pre = max(0.02, cut - start)
+        post = max(0.02, end - cut)
+        k = float(cue.get("intensity") or 1.0)
+
+        if style == "whip":
+            direction = -1 if index % 2 == 0 else 1
+            # Overscale while shifting so the frame never shows black edges.
+            dist = round(width * 0.11 * k, 2)
+            scale = round(1 + 0.36 * k, 4)
+            blur = round(18 * k, 2)
+            skew = round(8 * k, 2)
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {"x": 0, "scale": 1, "skewX": 0, "filter": "blur(0px)"},
+                    {
+                        "x": direction * dist,
+                        "scale": scale,
+                        "skewX": -direction * skew,
+                        "filter": f"blur({blur}px)",
+                    },
+                    start,
+                    pre,
+                    "power2.in",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {
+                        "x": -direction * dist,
+                        "scale": scale,
+                        "skewX": direction * skew,
+                        "filter": f"blur({blur}px)",
+                    },
+                    {"x": 0, "scale": 1, "skewX": 0, "filter": "blur(0px)"},
+                    cut,
+                    post,
+                    "power2.out",
+                )
+            )
+            lines.append(
+                _set_props(
+                    "#stage",
+                    {"x": 0, "scale": 1, "skewX": 0, "filter": "none"},
+                    end,
+                )
+            )
+        elif style == "zoomblur":
+            scale_pre = round(1 + 0.35 * k, 4)
+            scale_post = round(1 + 0.5 * k, 4)
+            blur_pre = round(12 * k, 2)
+            blur_post = round(18 * k, 2)
+            bright = round(1 + 0.18 * k, 4)
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {"scale": 1, "filter": "blur(0px) brightness(1)"},
+                    {
+                        "scale": scale_pre,
+                        "filter": f"blur({blur_pre}px) brightness({bright})",
+                    },
+                    start,
+                    pre,
+                    "power2.in",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {
+                        "scale": scale_post,
+                        "filter": f"blur({blur_post}px) brightness({bright})",
+                    },
+                    {"scale": 1, "filter": "blur(0px) brightness(1)"},
+                    cut,
+                    post,
+                    "power2.out",
+                )
+            )
+            lines.append(
+                _set_props("#stage", {"scale": 1, "filter": "none"}, end)
+            )
+        elif style == "blur":
+            blur = round(16 * k, 2)
+            bright = round(1 + 0.22 * k, 4)
+            scale = round(1 + 0.04 * k, 4)
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {"scale": 1, "filter": "blur(0px) brightness(1)"},
+                    {
+                        "scale": scale,
+                        "filter": f"blur({blur}px) brightness({bright})",
+                    },
+                    start,
+                    pre,
+                    "power2.in",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {
+                        "scale": scale,
+                        "filter": f"blur({blur}px) brightness({bright})",
+                    },
+                    {"scale": 1, "filter": "blur(0px) brightness(1)"},
+                    cut,
+                    post,
+                    "power2.out",
+                )
+            )
+            lines.append(
+                _set_props("#stage", {"scale": 1, "filter": "none"}, end)
+            )
+        elif style == "lightleak":
+            peak = round(min(1.0, 0.9 * k), 4)
+            bright = round(1 + 0.12 * k, 4)
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {"filter": "brightness(1)"},
+                    {"filter": f"brightness({bright})"},
+                    start,
+                    pre,
+                    "power1.in",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {"filter": f"brightness({bright})"},
+                    {"filter": "brightness(1)"},
+                    cut,
+                    post,
+                    "power2.out",
+                )
+            )
+            lines.append(_set_props("#stage", {"filter": "none"}, end))
+            lines.append(
+                _tween_from_to(
+                    "#leak",
+                    {"xPercent": -110, "opacity": 0},
+                    {"xPercent": 0, "opacity": peak},
+                    start,
+                    pre,
+                    "power2.in",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#leak",
+                    {"xPercent": 0, "opacity": peak},
+                    {"xPercent": 105, "opacity": 0},
+                    cut,
+                    post,
+                    "power2.out",
+                )
+            )
+            lines.append(_set_props("#leak", {"opacity": 0}, end))
+        elif style == "glitch":
+            dx_max = round(width * 0.022 * k, 2)
+            dy_max = round(height * 0.009 * k, 2)
+            gscale = round(1 + 0.05 * k, 4)
+            npre = max(2, min(8, round(pre / 0.045)))
+            npost = max(3, min(12, round(post / 0.045)))
+            prev: dict[str, Any] = {
+                "x": 0,
+                "y": 0,
+                "scale": gscale,
+                "skewX": 0,
+                "filter": _GLITCH_REST,
+            }
+            lines.append(_set_props("#stage", prev, start))
+            step = pre / npre
+            for j in range(npre):
+                px, py = _JITTER_PATTERN[j % len(_JITTER_PATTERN)]
+                amp = 0.55 + 0.45 * (j + 1) / npre
+                target = {
+                    "x": round(dx_max * amp * px, 2),
+                    "y": round(dy_max * amp * py, 2),
+                    "scale": gscale,
+                    "skewX": round(4 * k * amp * px, 2),
+                    "filter": _GLITCH_FILTERS[j % len(_GLITCH_FILTERS)],
+                }
+                lines.append(
+                    _tween_from_to(
+                        "#stage", prev, target, start + j * step, step, "none"
+                    )
+                )
+                prev = target
+            step = post / npost
+            for j in range(npost):
+                px, py = _JITTER_PATTERN[(j + npre) % len(_JITTER_PATTERN)]
+                amp = max(0.0, 1.0 - j / max(1, npost - 1))
+                if j == npost - 1:
+                    target = {
+                        "x": 0,
+                        "y": 0,
+                        "scale": 1,
+                        "skewX": 0,
+                        "filter": _GLITCH_REST,
+                    }
+                else:
+                    target = {
+                        "x": round(dx_max * amp * px, 2),
+                        "y": round(dy_max * amp * py, 2),
+                        "scale": gscale,
+                        "skewX": round(4 * k * amp * px, 2),
+                        "filter": _GLITCH_FILTERS[j % len(_GLITCH_FILTERS)],
+                    }
+                lines.append(
+                    _tween_from_to(
+                        "#stage", prev, target, cut + j * step, step, "none"
+                    )
+                )
+                prev = target
+            lines.append(
+                _set_props(
+                    "#stage",
+                    {"x": 0, "y": 0, "scale": 1, "skewX": 0, "filter": "none"},
+                    end,
+                )
+            )
+            peak = round(min(1.0, 0.85 * k), 4)
+            lines.append(
+                _tween_from_to(
+                    "#glitch",
+                    {"opacity": 0, "x": -round(width * 0.025, 2)},
+                    {"opacity": peak, "x": round(width * 0.015, 2)},
+                    start,
+                    pre,
+                    "steps(4)",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#glitch",
+                    {"opacity": peak, "x": round(width * 0.015, 2)},
+                    {"opacity": 0, "x": -round(width * 0.02, 2)},
+                    cut,
+                    post,
+                    "steps(6)",
+                )
+            )
+            lines.append(_set_props("#glitch", {"opacity": 0}, end))
+        elif style == "spin":
+            direction = -1 if index % 2 == 0 else 1
+            angle = round(20 * k, 2)
+            # Keep the rotated stage larger than the frame (no black corners).
+            up = round(1 + 0.36 * k, 4)
+            down = round(1 + 0.34 * k, 4)
+            blur = round(10 * k, 2)
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {"scale": 1, "rotation": 0, "filter": "blur(0px)"},
+                    {
+                        "scale": up,
+                        "rotation": direction * angle,
+                        "filter": f"blur({blur}px)",
+                    },
+                    start,
+                    pre,
+                    "power2.in",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {
+                        "scale": down,
+                        "rotation": -direction * angle,
+                        "filter": f"blur({blur}px)",
+                    },
+                    {"scale": 1, "rotation": 0, "filter": "blur(0px)"},
+                    cut,
+                    post,
+                    "power2.out",
+                )
+            )
+            lines.append(
+                _set_props(
+                    "#stage",
+                    {"scale": 1, "rotation": 0, "filter": "none"},
+                    end,
+                )
+            )
+        elif style == "shake":
+            dx_max = round(width * 0.02 * k, 2)
+            dy_max = round(height * 0.014 * k, 2)
+            rot_max = round(1.8 * k, 3)
+            sscale = round(1 + 0.08 * k, 4)
+            npre = max(2, min(8, round(pre / 0.04)))
+            npost = max(3, min(12, round(post / 0.04)))
+            prev = {"x": 0, "y": 0, "scale": sscale, "rotation": 0}
+            lines.append(_set_props("#stage", prev, start))
+            step = pre / npre
+            for j in range(npre):
+                px, py = _JITTER_PATTERN[j % len(_JITTER_PATTERN)]
+                amp = 0.5 + 0.5 * (j + 1) / npre
+                target = {
+                    "x": round(dx_max * amp * px, 2),
+                    "y": round(dy_max * amp * py, 2),
+                    "scale": sscale,
+                    "rotation": round(rot_max * amp * px, 3),
+                }
+                lines.append(
+                    _tween_from_to(
+                        "#stage", prev, target, start + j * step, step, "none"
+                    )
+                )
+                prev = target
+            step = post / npost
+            for j in range(npost):
+                px, py = _JITTER_PATTERN[(j + npre) % len(_JITTER_PATTERN)]
+                amp = max(0.0, 1.0 - (j + 1) / npost)
+                target = {
+                    "x": round(dx_max * amp * px, 2),
+                    "y": round(dy_max * amp * py, 2),
+                    "scale": 1 + (sscale - 1) * amp,
+                    "rotation": round(rot_max * amp * px, 3),
+                }
+                lines.append(
+                    _tween_from_to(
+                        "#stage", prev, target, cut + j * step, step, "none"
+                    )
+                )
+                prev = target
+            lines.append(
+                _set_props(
+                    "#stage",
+                    {
+                        "x": 0,
+                        "y": 0,
+                        "scale": 1,
+                        "rotation": 0,
+                        "filter": "none",
+                    },
+                    end,
+                )
+            )
+        elif style == "slide":
+            direction = -1 if index % 2 == 0 else 1
+            dist = round(height * 0.11 * k, 2)
+            scale = round(1 + 0.36 * k, 4)
+            blur = round(16 * k, 2)
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {"y": 0, "scale": 1, "filter": "blur(0px)"},
+                    {
+                        "y": direction * dist,
+                        "scale": scale,
+                        "filter": f"blur({blur}px)",
+                    },
+                    start,
+                    pre,
+                    "power2.in",
+                )
+            )
+            lines.append(
+                _tween_from_to(
+                    "#stage",
+                    {
+                        "y": -direction * dist,
+                        "scale": scale,
+                        "filter": f"blur({blur}px)",
+                    },
+                    {"y": 0, "scale": 1, "filter": "blur(0px)"},
+                    cut,
+                    post,
+                    "power2.out",
+                )
+            )
+            lines.append(
+                _set_props(
+                    "#stage", {"y": 0, "scale": 1, "filter": "none"}, end
+                )
+            )
+    return "\n" + "\n".join(lines) if lines else ""
 
 
 def build_hyperframes_html(
@@ -477,6 +1129,7 @@ def build_hyperframes_html(
     title_cue = next((cue for cue in cues if cue["effect"] == "title"), None)
     flash_cues = [cue for cue in cues if cue["effect"] == "flash"]
     zoom_cues = [cue for cue in cues if cue["effect"] == "zoom"]
+    transition_cues = [cue for cue in cues if cue["effect"] == "transition"]
 
     flash_color = normalized["flash"]["color"]
     title_color = normalized["title"]["color"]
@@ -620,6 +1273,66 @@ def build_hyperframes_html(
             f'ease: "power2.inOut" }}, {_js_num(start + attack)});'
         )
 
+    transition_css = ""
+    transition_html = ""
+    if any(cue.get("style") == "lightleak" for cue in transition_cues):
+        transition_css += """
+      #leak {
+        position: absolute;
+        inset: -25%;
+        opacity: 0;
+        pointer-events: none;
+        z-index: 2;
+        background: linear-gradient(
+          104deg,
+          rgba(255, 150, 60, 0) 10%,
+          rgba(255, 150, 60, 0.78) 30%,
+          rgba(255, 244, 210, 0.98) 46%,
+          rgba(255, 96, 140, 0.82) 60%,
+          rgba(120, 190, 255, 0.45) 72%,
+          rgba(120, 190, 255, 0) 86%
+        );
+        filter: blur(22px);
+        mix-blend-mode: screen;
+        will-change: transform, opacity;
+      }
+"""
+        transition_html += f"""
+      <div id="leak" class="clip" data-start="0" data-duration="{_js_num(duration)}" data-track-index="3"></div>"""
+    if any(cue.get("style") == "glitch" for cue in transition_cues):
+        transition_css += """
+      #glitch {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        pointer-events: none;
+        z-index: 2;
+        mix-blend-mode: screen;
+        background:
+          linear-gradient(
+            180deg,
+            transparent 0 9%,
+            rgba(0, 255, 255, 0.55) 9% 11.5%,
+            transparent 11.5% 31%,
+            rgba(255, 0, 130, 0.5) 31% 33.5%,
+            transparent 33.5% 57%,
+            rgba(255, 255, 255, 0.35) 57% 58.5%,
+            transparent 58.5% 78%,
+            rgba(0, 255, 255, 0.4) 78% 80%,
+            transparent 80% 100%
+          ),
+          repeating-linear-gradient(
+            180deg,
+            rgba(255, 255, 255, 0.08) 0 2px,
+            transparent 2px 6px
+          );
+        will-change: transform, opacity;
+      }
+"""
+        transition_html += f"""
+      <div id="glitch" class="clip" data-start="0" data-duration="{_js_num(duration)}" data-track-index="4"></div>"""
+    transition_script = _transition_script(transition_cues, width, height)
+
     ready_script = ""
     if not cues:
         # Still a valid, paused HyperFrames timeline (e.g. only an empty title).
@@ -662,7 +1375,7 @@ def build_hyperframes_html(
         width: 100%;
         height: 100%;
         object-fit: cover;
-      }}{flash_css}{title_css}
+      }}{flash_css}{title_css}{transition_css}
     </style>
   </head>
   <body>
@@ -677,13 +1390,15 @@ def build_hyperframes_html(
     >
       <div id="stage" data-layout-allow-overflow>
         <video id="base-video" class="clip" src="assets/base.mp4" data-start="0" data-duration="{_js_num(duration)}" data-track-index="0" muted playsinline></video>
-      </div>{flash_html}{title_html}
+      </div>{flash_html}{title_html}{transition_html}
     </div>
     <script>
       const tl = gsap.timeline({{ paused: true }});
       tl.set("#stage", {{ scale: 1 }}, 0);
       if (document.querySelector("#flash")) tl.set("#flash", {{ opacity: 0 }}, 0);
-      if (document.querySelector("#title-inner")) tl.set("#title-inner", {{ opacity: 0 }}, 0);{flash_script}{zoom_script}{title_script}{ready_script}
+      if (document.querySelector("#title-inner")) tl.set("#title-inner", {{ opacity: 0 }}, 0);
+      if (document.querySelector("#leak")) tl.set("#leak", {{ opacity: 0, xPercent: -110 }}, 0);
+      if (document.querySelector("#glitch")) tl.set("#glitch", {{ opacity: 0 }}, 0);{flash_script}{zoom_script}{title_script}{transition_script}{ready_script}
       window.__timelines = window.__timelines || {{}};
       window.__timelines["main"] = tl;
       tl.seek(0);
@@ -803,7 +1518,7 @@ def build_hyperframes_project(
         normalized["enabled"] = True
     if not active_effects(normalized):
         raise FramaFluxError(
-            "Niciun efect activat. Activează cel puțin unul dintre: flash, zoom, title."
+            "Niciun efect activat. Activează cel puțin unul dintre: flash, zoom, title, tranziții."
         )
     if cues is None:
         cues = select_effects_cues(plan, normalized)
@@ -1105,7 +1820,7 @@ def apply_effects(
         normalized["enabled"] = True
     if not active_effects(normalized):
         raise FramaFluxError(
-            "Niciun efect activat. Activează cel puțin unul dintre: flash, zoom, title."
+            "Niciun efect activat. Activează cel puțin unul dintre: flash, zoom, title, tranziții."
         )
 
     source = Path(base_video)
@@ -1171,6 +1886,7 @@ def describe_effects(result: dict[str, Any]) -> str:
     active = result.get("active") or active_effects(options)
     flash = sum(1 for cue in cues if cue.get("effect") == "flash")
     zoom = sum(1 for cue in cues if cue.get("effect") == "zoom")
+    transitions = [cue for cue in cues if cue.get("effect") == "transition"]
     title = next((cue for cue in cues if cue.get("effect") == "title"), None)
     parts = [
         f"{len(active)} efecte active ({', '.join(active) if active else 'niciunul'})",
@@ -1181,6 +1897,16 @@ def describe_effects(result: dict[str, Any]) -> str:
         parts.append(f'titlu „{title.get("text", "")}”')
     else:
         parts.append("fără titlu")
+    if "transitions" in active or transitions:
+        styles: list[str] = []
+        for cue in transitions:
+            style = str(cue.get("style") or "")
+            if style and style not in styles:
+                styles.append(style)
+        parts.append(
+            f"{len(transitions)} tranziții"
+            + (f" ({', '.join(styles)})" if styles else "")
+        )
     flash_cfg = options.get("flash") or {}
     zoom_cfg = options.get("zoom") or {}
     if active:

@@ -17,6 +17,7 @@ import pytest
 from framaflux import effects as effects_mod
 from framaflux.cli import build_parser
 from framaflux.effects import (
+    TRANSITION_STYLES,
     active_effects,
     apply_effects,
     build_hyperframes_html,
@@ -143,6 +144,9 @@ def test_defaults_merge_and_boolean_string_sections() -> None:
     assert defaults["flash"]["every_beats"] == 4
     assert defaults["zoom"]["scale"] == 1.08
     assert defaults["title"]["font"] == "Playfair Display"
+    assert defaults["transitions"]["enabled"] is False
+    assert defaults["transitions"]["style"] == "auto"
+    assert defaults["transitions"]["at"] == "cuts"
 
     merged = normalize_effects(
         {
@@ -163,6 +167,36 @@ def test_defaults_merge_and_boolean_string_sections() -> None:
     assert active_effects({"enabled": True}) == ["flash", "zoom", "title"]
     assert active_effects({"enabled": True, "zoom": {"enabled": False}}) == ["flash", "title"]
     assert active_effects({"enabled": False}) == []
+    # Trend transitions are opt-in only.
+    assert (
+        active_effects({"enabled": True, "transitions": True})
+        == ["flash", "zoom", "title", "transitions"]
+    )
+    assert (
+        active_effects(
+            {
+                "enabled": True,
+                "flash": False,
+                "zoom": False,
+                "title": False,
+                "transitions": {"enabled": True, "style": "glitch"},
+            }
+        )
+        == ["transitions"]
+    )
+
+
+def test_invalid_transition_options_are_rejected() -> None:
+    with pytest.raises(FramaFluxError, match="stilul tranzițiilor"):
+        normalize_effects({"transitions": {"style": "explode"}})
+    with pytest.raises(FramaFluxError, match="durata tranzițiilor"):
+        normalize_effects({"transitions": {"duration": 0.01}})
+    with pytest.raises(FramaFluxError, match="intensitatea tranzițiilor"):
+        normalize_effects({"transitions": {"intensity": 9}})
+    with pytest.raises(FramaFluxError, match="locul tranzițiilor"):
+        normalize_effects({"transitions": {"at": "middle"}})
+    with pytest.raises(FramaFluxError, match="numărul maxim de tranziții"):
+        normalize_effects({"transitions": {"max_count": -1}})
 
 
 def test_invalid_options_are_rejected() -> None:
@@ -297,6 +331,125 @@ def test_title_starts_on_requested_beat_and_can_use_fallback_grid(tmp_path: Path
     assert long_title[0]["duration"] == pytest.approx(1.0, abs=0.01)
 
 
+def test_transition_cues_center_on_cuts_and_skip_zoom(tmp_path: Path) -> None:
+    plan = _plan(tmp_path, duration=8.0)
+    cues = select_effects_cues(
+        plan,
+        {
+            "enabled": True,
+            "flash": False,
+            "title": False,
+            "zoom": {"enabled": True, "every_beats": 1, "duration": 0.32},
+            "transitions": {"enabled": True},
+        },
+    )
+    transitions = [cue for cue in cues if cue["effect"] == "transition"]
+    assert len(transitions) == 1
+    cue = transitions[0]
+    assert cue["cut_time"] == 4.0
+    assert cue["style"] == "whip"
+    assert cue["intensity"] == 1.0
+    assert cue["duration"] == pytest.approx(0.45, abs=0.01)
+    assert cue["time"] == pytest.approx(4.0 - 0.225, abs=0.01)
+    assert cue["end"] == pytest.approx(4.0 + 0.225, abs=0.01)
+    assert cue["on_beat"] is True
+    # Zoom punch-ins drive the same #stage transform; none may overlap a transition.
+    zooms = [cue for cue in cues if cue["effect"] == "zoom"]
+    assert zooms
+    assert all(
+        zoom["time"] + zoom["duration"] <= cue["time"] - 0.02 + 1e-6
+        or zoom["time"] >= cue["end"] + 0.02 - 1e-6
+        for zoom in zooms
+    )
+
+
+def test_transition_styles_cycle_on_multiple_cuts_and_respect_limit(tmp_path: Path) -> None:
+    plan = _plan(tmp_path, duration=8.0)
+    plan["segments"] = [
+        {
+            "index": index,
+            "clip": "a.mp4",
+            "source_in": 0.0,
+            "source_out": 2.0,
+            "duration": 2.0,
+            "timeline_start": index * 2.0,
+            "timeline_end": (index + 1) * 2.0,
+            "frames": 60,
+        }
+        for index in range(4)
+    ]
+    plan["diagnostics"].update({"segments": 4, "cuts": 3})
+    base = {
+        "enabled": True,
+        "flash": False,
+        "zoom": False,
+        "title": False,
+        "transitions": {"enabled": True, "style": "auto", "duration": 0.4},
+    }
+    cues = select_effects_cues(plan, base)
+    transitions = [cue for cue in cues if cue["effect"] == "transition"]
+    assert [cue["cut_time"] for cue in transitions] == [2.0, 4.0, 6.0]
+    assert [cue["style"] for cue in transitions] == ["whip", "zoomblur", "glitch"]
+
+    limited = select_effects_cues(
+        plan, {**base, "transitions": {**base["transitions"], "max_count": 2}}
+    )
+    limited_cuts = [
+        cue["cut_time"] for cue in limited if cue["effect"] == "transition"
+    ]
+    assert limited_cuts == [2.0, 6.0]
+
+    leak = select_effects_cues(
+        plan,
+        {**base, "transitions": {**base["transitions"], "style": "lightleak", "seed": 4}},
+    )
+    leak_cues = [cue for cue in leak if cue["effect"] == "transition"]
+    assert len(leak_cues) == 3
+    assert all(cue["style"] == "lightleak" for cue in leak_cues)
+
+
+def test_transitions_can_follow_beats_and_cut_edges_are_clamped(tmp_path: Path) -> None:
+    plan = _plan(tmp_path, duration=8.0)
+    cues = select_effects_cues(
+        plan,
+        {
+            "enabled": True,
+            "flash": False,
+            "zoom": False,
+            "title": False,
+            "transitions": {
+                "enabled": True,
+                "at": "beats",
+                "every_beats": 4,
+                "style": "glitch",
+                "duration": 0.3,
+            },
+        },
+    )
+    transitions = [cue for cue in cues if cue["effect"] == "transition"]
+    # Beats run 0.5, 1.0 ... 7.5; every 4th beat is 0.5, 2.5, 4.5, 6.5.
+    assert [cue["cut_time"] for cue in transitions] == [0.5, 2.5, 4.5, 6.5]
+    assert all(cue["style"] == "glitch" for cue in transitions)
+    assert all(cue["time"] >= 0.0 and cue["end"] <= 8.0 + 1e-6 for cue in transitions)
+
+    # A single-segment (uncut) timeline has no cuts, so no transitions are placed there.
+    plan["segments"] = plan["segments"][:1]
+    plan["segments"][0]["timeline_end"] = 8.0
+    plan["segments"][0]["duration"] = 8.0
+    plan["segments"][0]["source_out"] = 8.0
+    cuts_only = select_effects_cues(
+        plan,
+        {
+            "enabled": True,
+            "flash": False,
+            "zoom": False,
+            "title": False,
+            "transitions": {"enabled": True, "at": "cuts"},
+        },
+    )
+    assert [cue for cue in cuts_only if cue["effect"] == "transition"] == []
+
+
 def test_disabled_effects_select_nothing(tmp_path: Path) -> None:
     plan = _plan(tmp_path)
     assert select_effects_cues(plan, {"enabled": False}) == []
@@ -331,6 +484,53 @@ def test_html_is_a_valid_hyperframes_composition(tmp_path: Path) -> None:
     # Title on beat 2 (beats start at 0.5s every 0.5s -> 1.5s).
     assert 'tl.fromTo("#title-inner"' in html
     assert "1.5);" in html
+
+
+def test_html_includes_optional_transition_animations_and_overlays(tmp_path: Path) -> None:
+    plan = _plan(tmp_path, duration=8.0)
+    plain = normalize_effects(
+        {"enabled": True, "flash": False, "zoom": False, "title": False}
+    )
+    html = build_hyperframes_html(plan, plain)
+    assert 'id="leak"' not in html and 'id="glitch"' not in html
+
+    for style in TRANSITION_STYLES:
+        options = normalize_effects(
+            {
+                "enabled": True,
+                "flash": False,
+                "zoom": False,
+                "title": False,
+                "transitions": {"enabled": True, "style": style, "duration": 0.4},
+            }
+        )
+        html = build_hyperframes_html(plan, options)
+        assert 'window.__timelines["main"] = tl;' in html
+        assert 'tl.fromTo("#stage"' in html
+        assert "#base-video" in html
+        if style == "lightleak":
+            assert 'id="leak"' in html
+            assert 'tl.fromTo("#leak"' in html
+            assert "mix-blend-mode: screen" in html
+        if style == "glitch":
+            assert 'id="glitch"' in html
+            assert 'tl.fromTo("#glitch"' in html
+            assert "hue-rotate" in html
+        if style not in ("lightleak", "glitch"):
+            assert 'id="leak"' not in html and 'id="glitch"' not in html
+
+    mixed = normalize_effects(
+        {
+            "enabled": True,
+            "flash": False,
+            "zoom": False,
+            "title": False,
+            "transitions": {"enabled": True, "style": "auto"},
+        }
+    )
+    mixed_html = build_hyperframes_html(plan, mixed)
+    assert 'tl.fromTo("#stage"' in mixed_html
+    assert 'id="leak"' not in mixed_html
 
 
 def test_html_escapes_user_text(tmp_path: Path) -> None:
@@ -648,6 +848,44 @@ def test_cli_parser_effects_defaults() -> None:
     assert args.quality == "looks"
     assert args.no_render is False
     assert args.title_beat is None
+    # Transitions stay opt-in.
+    assert args.transitions is False
+    assert args.transition_style == "auto"
+    assert args.transition_duration == 0.45
+    assert args.transition_intensity == 1.0
+    assert args.transition_at == "cuts"
+    assert args.transition_every == 4
+    assert args.transition_max == 0
+    assert args.transition_seed == 0
+    transition_args = parser.parse_args(
+        [
+            "effects",
+            "plan.json",
+            "--transitions",
+            "--transition-style",
+            "glitch",
+            "--transition-at",
+            "both",
+            "--transition-duration",
+            "0.6",
+            "--transition-intensity",
+            "1.4",
+            "--transition-every",
+            "2",
+            "--transition-max",
+            "5",
+            "--transition-seed",
+            "3",
+        ]
+    )
+    assert transition_args.transitions is True
+    assert transition_args.transition_style == "glitch"
+    assert transition_args.transition_at == "both"
+    assert transition_args.transition_duration == 0.6
+    assert transition_args.transition_intensity == 1.4
+    assert transition_args.transition_every == 2
+    assert transition_args.transition_max == 5
+    assert transition_args.transition_seed == 3
     custom = parser.parse_args(
         [
             "effects",
@@ -705,6 +943,35 @@ def test_cli_effects_no_render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert code == 0
     assert (tmp_path / "proj" / "index.html").is_file()
     assert not (tmp_path / "out.mp4").exists()  # no render with --no-render
+
+    # Transitions-only project: all classic effects off, transitions on.
+    code = main(
+        [
+            "effects",
+            str(plan_path),
+            "--video",
+            str(base),
+            "--project-dir",
+            str(tmp_path / "proj_tr"),
+            "--out",
+            str(tmp_path / "out_tr.mp4"),
+            "--no-render",
+            "--no-color",
+            "--no-flash",
+            "--no-zoom",
+            "--no-title",
+            "--transitions",
+            "--transition-style",
+            "glitch",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(
+        (tmp_path / "proj_tr" / "effects.json").read_text(encoding="utf-8")
+    )
+    assert payload["options"]["transitions"]["enabled"] is True
+    assert payload["options"]["transitions"]["style"] == "glitch"
+    assert [cue["style"] for cue in payload["cues"] if cue["effect"] == "transition"]
 
     # A missing base video is a clear error, not a traceback.
     assert main(["effects", str(plan_path), "--video", str(tmp_path / "nope.mp4"), "--no-color"]) == 1

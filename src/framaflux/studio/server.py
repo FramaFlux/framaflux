@@ -45,6 +45,9 @@ from ..effects import (
     EFFECT_BEAT_MODES,
     EFFECT_NAMES,
     TITLE_POSITIONS,
+    TRANSITION_PLACEMENTS,
+    TRANSITION_STYLE_CHOICES,
+    TRANSITION_STYLES,
     active_effects,
     build_hyperframes_project,
     hyperframes_available,
@@ -1303,6 +1306,9 @@ def create_app(
             "effect_names": list(EFFECT_NAMES),
             "effect_beat_modes": list(EFFECT_BEAT_MODES),
             "effect_title_positions": list(TITLE_POSITIONS),
+            "transition_styles": list(TRANSITION_STYLES),
+            "transition_style_choices": list(TRANSITION_STYLE_CHOICES),
+            "transition_placements": list(TRANSITION_PLACEMENTS),
             "formats": [
                 {"id": "9x16-1080", "label": "9:16 · vertical · 1080p", "width": 1080, "height": 1920, "fps": 30},
                 {"id": "16x9-1080", "label": "16:9 · 1080p", "width": 1920, "height": 1080, "fps": 30},
@@ -2149,7 +2155,7 @@ def create_app(
                         status_code=422,
                         detail=(
                             "Niciun efect activat. Activează cel puțin unul dintre: "
-                            "flash, zoom, title."
+                            "flash, zoom, title, tranziții."
                         ),
                     )
                 if not hyperframes_available():
@@ -2306,7 +2312,10 @@ def create_app(
         if not active_effects(normalized):
             raise HTTPException(
                 status_code=422,
-                detail="Niciun efect activat. Activează cel puțin unul dintre: flash, zoom, title.",
+                detail=(
+                    "Niciun efect activat. Activează cel puțin unul dintre: "
+                    "flash, zoom, title, tranziții."
+                ),
             )
         slug = (plan.get("project") or {}).get("slug") or "montaj"
         directory = store.project_dir(project_id) / f"{slug}_efecte"

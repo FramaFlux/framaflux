@@ -556,9 +556,9 @@
         <div class="card effects-card" id="effectsCard">
           <div class="card-head">
             <div>
-              <p class="card-kicker">EFECTE &amp; TITLURI</p>
+              <p class="card-kicker">EFECTE &amp; TRANZIȚII</p>
               <h2>Efecte pe bătaie cu HyperFrames</h2>
-              <p class="muted">Flash, zoom punch-in și titlu animat la început. Se aplică la randare; proiectul HyperFrames generat rămâne editabil.</p>
+              <p class="muted">Flash, zoom punch-in, titlu animat și tranziții în trend opționale între clipuri. Se aplică doar la randare, când bifezi „Aplică la randare”; proiectul HyperFrames generat rămâne editabil.</p>
             </div>
             <label class="check-line effects-enable"><input type="checkbox" id="fxEnabled" /> Aplică la randare</label>
           </div>
@@ -603,8 +603,47 @@
                 <span>bătăi</span>
               </div>
             </label>
+
+            <p class="effects-subhead">Tranziții în trend <span>(opțional, la cerere)</span></p>
+            <label class="check-line"><input type="checkbox" id="fxTransition" /> Tranziții între clipuri</label>
+            <label class="field field-compact">
+              <span class="field-label">Stilul tranziției</span>
+              <select id="fxTransitionStyle">
+                <option value="auto">Automat (amestec în trend)</option>
+                <option value="whip">Whip pan (pan rapid)</option>
+                <option value="zoomblur">Zoom blur (zoom rapid)</option>
+                <option value="glitch">Glitch digital</option>
+                <option value="lightleak">Light leak (lumină caldă)</option>
+                <option value="spin">Rotire (spin)</option>
+                <option value="shake">Cutremur (shake)</option>
+                <option value="blur">Estompare (blur dissolve)</option>
+                <option value="slide">Glisare verticală</option>
+              </select>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Unde se aplică</span>
+              <select id="fxTransitionAt">
+                <option value="cuts">La tăieturile dintre clipuri</option>
+                <option value="beats">Pe bătaie</option>
+                <option value="both">Tăieturi + bătaie</option>
+              </select>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Durata tranziției</span>
+              <div class="input-unit">
+                <input id="fxTransitionDuration" type="number" min="0.15" max="1.5" step="0.05" value="0.45" />
+                <span>sec</span>
+              </div>
+            </label>
+            <label class="field field-compact">
+              <span class="field-label">Intensitate tranziții</span>
+              <div class="input-unit">
+                <input id="fxTransitionIntensity" type="number" min="0.3" max="1.8" step="0.1" value="1" />
+                <span>×</span>
+              </div>
+            </label>
           </div>
-          <p class="field-hint">Proiectul HyperFrames: <code>index.html</code>, <code>effects.json</code> și <code>assets/base.mp4</code> — poate fi deschis și editat direct cu HyperFrames.</p>
+          <p class="field-hint">Tranzițiile sunt dezactivate implicit: bifează „Tranziții între clipuri” și „Aplică la randare” doar când le vrei. Proiectul HyperFrames: <code>index.html</code>, <code>effects.json</code> și <code>assets/base.mp4</code> — poate fi deschis și editat direct cu HyperFrames.</p>
         </div>
 
         <div class="card replan-card" id="replanEditCard">

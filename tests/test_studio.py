@@ -875,7 +875,18 @@ def test_effects_generate_download_and_replan_invalidation(
 
     defaults = client.get("/api/defaults").json()
     assert defaults["effects"]["flash"]["color"] == "#FFD24A"
-    assert defaults["effect_names"] == ["flash", "zoom", "title"]
+    assert defaults["effect_names"] == ["flash", "zoom", "title", "transitions"]
+    assert defaults["effects"]["transitions"]["enabled"] is False
+    assert defaults["transition_styles"] == [
+        "whip",
+        "zoomblur",
+        "glitch",
+        "lightleak",
+        "spin",
+        "shake",
+        "blur",
+        "slide",
+    ]
     assert "cuts" in defaults["effect_beat_modes"]
 
     # Effects need a rendered video first.
@@ -1005,8 +1016,45 @@ def test_render_with_effects_passes_options_and_validates(
     assert len(calls) == 1
     assert calls[0]["effects"]["flash"]["every_beats"] == 2
     assert calls[0]["effects"]["zoom"]["enabled"] is False
+    assert calls[0]["effects"]["transitions"]["enabled"] is False
     assert state["result"]["effects"]["active"] == ["flash", "title"]
     assert state["effects"]["status"] == "done"
+
+    # Transitions-only render: opt-in, classic effects off.
+    calls.clear()
+    started = client.post(
+        f"/api/projects/{project_id}/render",
+        json={
+            "burn_subtitles": False,
+            "effects": {
+                "enabled": True,
+                "flash": False,
+                "zoom": False,
+                "title": False,
+                "transitions": {
+                    "enabled": True,
+                    "style": "lightleak",
+                    "duration": 0.5,
+                    "at": "both",
+                },
+            },
+        },
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["effects"] == ["transitions"]
+    state = _wait_project(client, project_id, done_when=lambda p: p["status"] != "rendering")
+    assert state["status"] == "done", state
+    assert len(calls) == 1
+    assert calls[0]["effects"]["transitions"] == {
+        "enabled": True,
+        "style": "lightleak",
+        "duration": 0.5,
+        "intensity": 1.0,
+        "at": "both",
+        "every_beats": 4,
+        "max_count": 0,
+        "seed": 0,
+    }
 
 
 def test_style_model_is_learned_and_settings_persist(
@@ -1489,3 +1537,14 @@ def test_workflow_ui_static_assets(client: TestClient) -> None:
     assert "populateFontSelect" not in script
     assert "syncSubtitlePreview" not in script
     assert "renderSubtitleJobState" not in script
+
+    # Optional trend transitions live in the effects card, unchecked by default.
+    assert 'id="fxTransition"' in page
+    assert "Tranziții între clipuri" in page
+    assert 'id="fxTransitionStyle"' in page
+    assert 'id="fxTransitionAt"' in page
+    assert 'value="lightleak"' in page
+    assert 'value="glitch"' in page
+    assert "transitions: {" in script
+    assert '#fxTransition' in script
+    assert ".effects-subhead {" in styles

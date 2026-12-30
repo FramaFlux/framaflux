@@ -20,7 +20,11 @@ from .effects import (
     DEFAULT_TITLE_COLOR,
     DEFAULT_TITLE_FONT,
     EFFECT_BEAT_MODES,
+    EFFECT_NAMES,
     TITLE_POSITIONS,
+    TRANSITION_PLACEMENTS,
+    TRANSITION_STYLE_CHOICES,
+    TRANSITION_STYLES,
     apply_effects,
     describe_effects,
     normalize_effects,
@@ -464,15 +468,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--effects",
         action="store_true",
         help=(
-            "Aplică efectele și titlul HyperFrames (flash, zoom, titlu) după randare; "
-            "ieșirea implicită primește sufixul _efecte."
+            "Aplică efectele, tranzițiile și titlul HyperFrames (flash, zoom, tranziții, titlu) "
+            "după randare; ieșirea implicită primește sufixul _efecte."
         ),
     )
 
     p_effects = _sub(
         commands,
         "effects",
-        "Generează efecte și titluri pe bătaie cu HyperFrames (flash, zoom, titlu).",
+        "Generează efecte, tranziții și titluri cu HyperFrames (flash, zoom, tranziții, titlu).",
     )
     p_effects.add_argument("plan", help="Planul JSON generat de `framaflux plan`.")
     p_effects.add_argument(
@@ -633,6 +637,59 @@ def build_parser() -> argparse.ArgumentParser:
         "--uppercase",
         action="store_true",
         help="Titlul cu majuscule.",
+    )
+    p_effects.add_argument(
+        "--transitions",
+        action="store_true",
+        help=(
+            "Tranziții în trend la tăieturile dintre clipuri (opțional, dezactivat implicit)."
+        ),
+    )
+    p_effects.add_argument(
+        "--transition-style",
+        choices=TRANSITION_STYLE_CHOICES,
+        default=DEFAULT_EFFECTS["transitions"]["style"],
+        help=(
+            "Stilul tranzițiilor: auto (amestec) sau unul concret: "
+            + ", ".join(TRANSITION_STYLES)
+            + "."
+        ),
+    )
+    p_effects.add_argument(
+        "--transition-duration",
+        type=float,
+        default=DEFAULT_EFFECTS["transitions"]["duration"],
+        help="Durata unei tranziții, în secunde (implicit 0.45).",
+    )
+    p_effects.add_argument(
+        "--transition-intensity",
+        type=float,
+        default=DEFAULT_EFFECTS["transitions"]["intensity"],
+        help="Intensitatea tranzițiilor, 0.2-2.0 (implicit 1.0).",
+    )
+    p_effects.add_argument(
+        "--transition-at",
+        choices=TRANSITION_PLACEMENTS,
+        default=DEFAULT_EFFECTS["transitions"]["at"],
+        help="Unde se aplică tranzițiile: cuts, beats sau both (implicit cuts).",
+    )
+    p_effects.add_argument(
+        "--transition-every",
+        type=int,
+        default=DEFAULT_EFFECTS["transitions"]["every_beats"],
+        help="La câte bătăi se aplică tranzițiile când --transition-at folosește bătăile (implicit 4).",
+    )
+    p_effects.add_argument(
+        "--transition-max",
+        type=int,
+        default=DEFAULT_EFFECTS["transitions"]["max_count"],
+        help="Numărul maxim de tranziții (implicit 0 = toate).",
+    )
+    p_effects.add_argument(
+        "--transition-seed",
+        type=int,
+        default=DEFAULT_EFFECTS["transitions"]["seed"],
+        help="Sămânța pentru ordinea stilurilor la --transition-style auto (implicit 0).",
     )
     p_effects.add_argument(
         "--quality",
@@ -1305,6 +1362,16 @@ def _effects_from_args(args: argparse.Namespace) -> dict[str, Any]:
             "on": args.zoom_on,
         },
         "title": title,
+        "transitions": {
+            "enabled": bool(args.transitions),
+            "style": args.transition_style,
+            "duration": args.transition_duration,
+            "intensity": args.transition_intensity,
+            "at": args.transition_at,
+            "every_beats": args.transition_every,
+            "max_count": args.transition_max,
+            "seed": args.transition_seed,
+        },
     }
 
 
@@ -1314,7 +1381,7 @@ def _plan_effects(plan: dict[str, Any], enabled: bool) -> dict[str, Any] | None:
         return None
     base_effects = plan.get("effects") if isinstance(plan.get("effects"), dict) else {}
     effects = normalize_effects({**base_effects, "enabled": True})
-    if not any(effects[name]["enabled"] for name in ("flash", "zoom", "title")):
+    if not any(effects[name]["enabled"] for name in EFFECT_NAMES):
         return None
     return effects
 
@@ -1346,7 +1413,7 @@ def _render_and_verify(
         brand.emit(
             "  "
             + brand.muted("Efecte: ")
-            + brand.cream(", ".join(name for name in ("flash", "zoom", "title") if effects[name]["enabled"]))
+            + brand.cream(", ".join(name for name in EFFECT_NAMES if effects[name]["enabled"]))
             + brand.muted(" (HyperFrames)")
         )
     result = render_plan(plan, out, subtitles=subtitles, effects=effects)
@@ -1416,9 +1483,10 @@ def _cmd_effects(args: argparse.Namespace) -> int:
     plan = _read_json(args.plan, "Planul")
     validate_plan(plan)
     options = normalize_effects(_effects_from_args(args))
-    if not any(options[name]["enabled"] for name in ("flash", "zoom", "title")):
+    if not any(options[name]["enabled"] for name in EFFECT_NAMES):
         raise FramaFluxError(
-            "Niciun efect activat. Activează cel puțin unul dintre: --flash, --zoom, --title."
+            "Niciun efect activat. Activează cel puțin unul dintre: "
+            "--flash, --zoom, --title, --transitions."
         )
     base_video = Path(args.video) if args.video else default_output_path(plan)
     if not base_video.is_file():
@@ -1427,7 +1495,7 @@ def _cmd_effects(args: argparse.Namespace) -> int:
             f'`framaflux render "{args.plan}"` sau dă `--video calea.mp4`.'
         )
     cues = select_effects_cues(plan, options)
-    active = [name for name in ("flash", "zoom", "title") if options[name]["enabled"]]
+    active = [name for name in EFFECT_NAMES if options[name]["enabled"]]
     brand.emit(
         "  "
         + brand.muted("› Pregătesc efecte HyperFrames ")

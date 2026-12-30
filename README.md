@@ -116,6 +116,13 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   randate cu HyperFrames (HTML → MP4); proiectul HyperFrames generat rămâne
   editabil. `framaflux effects <plan.json>`, `framaflux render <plan.json> --effects`
   sau din Studio, în fluxul **Slideshow**, înainte de randare.
+- **Tranziții în trend (opțional, la cerere)** — 8 stiluri locale, fără active
+  plătite, integrate în același proiect HyperFrames: `whip` (pan rapid),
+  `zoomblur` (zoom blur), `glitch` (distorsiune digitală), `lightleak`
+  (lumină caldă), `spin` (rotire), `shake` (cutremur), `blur` (estompare) și
+  `slide` (glisare verticală). Sunt **dezactivate implicit**; se aplică pe
+  tăieturile dintre clipuri sau pe bătaie doar când le ceri
+  (`--transitions` în CLI, bifa „Tranziții între clipuri” în Studio).
 - **Controlat din chat** — skill OpenCode + 7 comenzi (`/montaj`, `/planifica`,
   `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`): planul și
   raportul lui Markdown sunt arătate înainte de randare.
@@ -137,10 +144,10 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 | **E2** | Export timeline Premiere (FCP7 XML) | ✅ Finalizat · import confirmat în Premiere Pro 2019 · piesa pe A1 + sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) |
 | **E3** | Comenzi din chat + raport de plan | ✅ Finalizat · skill OpenCode + 7 comenzi (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`) + raport Markdown (`framaflux report`, buton Studio „Raport plan”) |
 | **E4** | Subtitrări karaoke cu Whisper | ✅ Finalizat · transcriere locală cu timp pe cuvânt (`faster-whisper`, implicit `medium`, fallback CPU), transcriitor standalone (`framaflux transcribe`), catalog de fonturi cu verificarea diacriticelor românești (`framaflux fonts`), ASS/SRT/JSON, 3 moduri de evidențiere (`jump`, `sweep`, `active`), flux „Adaugă Subtitrare” cu text corectat aliniat pe voce + MP4 nou (`framaflux final`, `framaflux burn`), burn-in în randarea pe plan (CLI) și în fluxul Adaugă Subtitrare din Studio |
-| **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
+| **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) · 8 tranziții în trend opționale, la cerere (`--transitions`) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 182 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 187 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
@@ -307,7 +314,7 @@ clipuri + muzică
    `<nume> final_subtitrari.ass/.srt/.json`; cu randare (implicit) produce
    `<nume> final_subtitrari.mp4`, lăsând sursa neatinsă. Burn-in-ul folosește
    libass în aceeași trecere FFmpeg.
-6. **Render** — tăiere, scalare/crop 16:9, concatenare, loudnorm în două trepte, fade-out, -14 LUFS; cu `--subtitles`, filtrează imaginea cu ASS-ul karaoke înainte de encodare. Pe videoul final, `framaflux burn <video> <subtitrari.ass>` arde orice ASS într-un MP4 nou. Cu `--effects`, după randarea de bază se aplică efectele HyperFrames (flash, zoom, titlu) pe bătaie, păstrând sunetul randării.
+6. **Render** — tăiere, scalare/crop 16:9, concatenare, loudnorm în două trepte, fade-out, -14 LUFS; cu `--subtitles`, filtrează imaginea cu ASS-ul karaoke înainte de encodare. Pe videoul final, `framaflux burn <video> <subtitrari.ass>` arde orice ASS într-un MP4 nou. Cu `--effects`, după randarea de bază se aplică efectele HyperFrames (flash, zoom, titlu și, dacă e cerut în plan, tranzițiile) pe bătaie, păstrând sunetul randării.
 7. **Verify** — ffprobe + măsurare EBU R128: durată, rezoluție, fps, audio, volum, tăieturi pe bătaie. Pentru videoul final, sursa nu se modifică, iar numele de ieșire derivă din numele final.
 8. **Export** — opțional, timeline FCP7 XML (xmeml) pentru Premiere Pro 2019:
    o pistă video cu cele 40 de segmente pe grid-ul de cadre al planului,
@@ -426,6 +433,15 @@ framaflux effects output/montaj_plan.json
 #    doar proiectul HyperFrames, fără randare: --no-render
 #    sau direct la randare: framaflux render output/montaj_plan.json --effects
 
+# 6c. Tranziții în trend între clipuri (opțional, dezactivate implicit)
+framaflux effects output/montaj_plan.json --transitions
+#    --transition-style auto|whip|zoomblur|glitch|lightleak|spin|shake|blur|slide
+#    --transition-at cuts|beats|both · --transition-duration 0.45
+#    --transition-intensity 1.0 · --transition-every 4 (bătăi) · --transition-max 0
+#    --transition-seed 0 (ordinea stilurilor la auto) · --no-flash --no-zoom --no-title
+#    doar tranziții: framaflux render output/montaj_plan.json --effects (cu
+#    "transitions": {"enabled": true} în plan sau în setările proiectului Studio)
+
 # 7. Videoul final întors din Premiere: draft local editabil (opțional)
 framaflux transcribe "colindatori-sc-96 final.mp4" -o output/colindatori-sc-96-draft
 #    corectează output/colindatori-sc-96-draft.txt într-un editor sau lipește textul exact
@@ -503,7 +519,7 @@ Skill-ul local se află în `.opencode/skills/framaflux/SKILL.md`, iar comenzile
 | `/planifica <folder> [piesă] [opțiuni]` | Doar planul + raportul Markdown, fără randare |
 | `/randeaza [plan.json]` | Randează un plan aprobat și arată verificarea (adaugă `--subtitrari` pentru text ars) |
 | `/subtitrari [plan.json \| video.mp4] [font] [culori] [mod] [text]` | Pe un plan: subtitrări karaoke (ASS/SRT) din vorbirea clipurilor sau a piesei. Pe un video final: draft local + text corectat aliniat pe voce + MP4 nou cu subtitrări arse |
-| `/efecte [plan.json] [opțiuni]` | Efecte și titluri pe bătaie cu HyperFrames (flash, zoom, titlu); arată proiectul generat și randează opțional |
+| `/efecte [plan.json] [opțiuni]` | Efecte și titluri pe bătaie cu HyperFrames (flash, zoom, titlu) plus tranziții în trend opționale, la cerere (`--transitions`); arată proiectul generat și randează opțional |
 | `/premiere [plan.json]` | Generează timeline-ul FCP7 XML (A1 piesa, A2 sunetul clipurilor pe mute) |
 | `/verifica [video.mp4] [plan.json]` | Verifică un MP4 randat |
 
