@@ -120,6 +120,10 @@ def measure_loudnorm_stats(
         return None
 
 
+def _is_montage(plan: dict[str, Any]) -> bool:
+    return plan.get("mode") == "montage" or (plan.get("timeline") or {}).get("mode") == "montage"
+
+
 def build_render_command(
     plan: dict[str, Any],
     out_path: str | Path,
@@ -158,9 +162,12 @@ def build_render_command(
         raise FramaFluxError("Rezoluția trebuie să aibă dimensiuni pare pentru H.264 (ex. 1920x1080).")
 
     folder = Path(plan["clips"]["folder"])
-    music = Path(audio["file"])
-    if not music.is_file():
-        raise FramaFluxError(f"Piesa audio nu există: {music}")
+    montage = _is_montage(plan)
+    music: Path | None = None
+    if not montage:
+        music = Path(audio["file"])
+        if not music.is_file():
+            raise FramaFluxError(f"Piesa audio nu există: {music}")
     for seg in segments:
         clip_path = folder / seg["clip"]
         if not clip_path.is_file():
@@ -187,7 +194,19 @@ def build_render_command(
             "-i",
             str(clip_path),
         ]
-    cmd += ["-i", str(music)]
+    audio_source = str(audio.get("source") or "source") if montage else "music"
+    if montage:
+        if audio_source != "source":
+            cmd += [
+                "-f",
+                "lavfi",
+                "-t",
+                f"{duration:.6f}",
+                "-i",
+                f"anullsrc=channel_layout=stereo:sample_rate={audio_rate}",
+            ]
+    else:
+        cmd += ["-i", str(music)]
 
     filters: list[str] = []
     for i, seg in enumerate(segments):
@@ -209,17 +228,46 @@ def build_render_command(
     lufs = float(audio.get("loudness_lufs", -14.0))
     true_peak = float(audio.get("true_peak", -1.5))
     lra = float(audio.get("lra", 11.0))
-    audio_chain = f"[{len(segments)}:a]" + _audio_pre_filter(duration, fade)
-    audio_chain += f",loudnorm=I={lufs}:TP={true_peak}:LRA={lra}"
-    stats = measure_loudnorm_stats(music, duration, fade, lufs, true_peak, lra)
-    if stats:
-        audio_chain += (
-            f":measured_I={stats['measured_I']}:measured_TP={stats['measured_TP']}"
-            f":measured_LRA={stats['measured_LRA']}:measured_thresh={stats['measured_thresh']}"
-            f":offset={stats['offset']}:linear=true"
+    if montage and audio_source != "source":
+        # No source audio: keep a real (silent) AAC track so every player and
+        # the shared verification pipeline see a normal MP4.
+        silence_index = len(segments)
+        filters.append(
+            f"[{silence_index}:a]atrim=start=0:end={duration:.6f},asetpts=PTS-STARTPTS,"
+            f"aresample={audio_rate}[aout]"
         )
-    audio_chain += f",aresample={audio_rate}[aout]"
-    filters.append(audio_chain)
+    elif montage:
+        # Concatenate the original sound of the chosen segments, with tiny edge
+        # fades so cuts do not click, then bring it to the same loudness target.
+        for i, seg in enumerate(segments):
+            seg_duration = float(seg["duration"])
+            edge = min(0.015, max(0.0, seg_duration / 4.0))
+            chain = (
+                f"[{i}:a]atrim=start=0:end={seg_duration:.6f},asetpts=PTS-STARTPTS"
+                f",afade=t=in:st=0:d={edge:.4f}"
+            )
+            if edge > 0 and seg_duration > edge:
+                chain += f",afade=t=out:st={seg_duration - edge:.6f}:d={edge:.4f}"
+            filters.append(chain + f"[a{i}]")
+        audio_inputs = "".join(f"[a{i}]" for i in range(len(segments)))
+        filters.append(f"{audio_inputs}concat=n={len(segments)}:v=0:a=1[acat]")
+        audio_chain = "[acat]" + _audio_pre_filter(duration, fade)
+        audio_chain += (
+            f",loudnorm=I={lufs}:TP={true_peak}:LRA={lra},aresample={audio_rate}[aout]"
+        )
+        filters.append(audio_chain)
+    else:
+        audio_chain = f"[{len(segments)}:a]" + _audio_pre_filter(duration, fade)
+        audio_chain += f",loudnorm=I={lufs}:TP={true_peak}:LRA={lra}"
+        stats = measure_loudnorm_stats(music, duration, fade, lufs, true_peak, lra)
+        if stats:
+            audio_chain += (
+                f":measured_I={stats['measured_I']}:measured_TP={stats['measured_TP']}"
+                f":measured_LRA={stats['measured_LRA']}:measured_thresh={stats['measured_thresh']}"
+                f":offset={stats['offset']}:linear=true"
+            )
+        audio_chain += f",aresample={audio_rate}[aout]"
+        filters.append(audio_chain)
 
     cmd += [
         "-filter_complex",
@@ -265,6 +313,8 @@ def conform_loudness(out_path: str | Path, plan: dict[str, Any], max_attempts: i
     """
     from .verify import measure_loudness
 
+    if _is_montage(plan) and str(plan["audio"].get("source") or "source") != "source":
+        return []
     target = float(plan["audio"].get("loudness_lufs", -14.0))
     true_peak = float(plan["audio"].get("true_peak", -1.5))
     render_cfg = plan.get("render", {})
@@ -408,6 +458,11 @@ def render_plan(
         and normalized_effects["enabled"]
         and active_effects(normalized_effects)
     )
+    if _is_montage(plan) and (subtitles or effects_active):
+        raise FramaFluxError(
+            "Montajul nu suportă subtitrări sau efecte HyperFrames. "
+            "Folosește Adaugă Subtitrare pentru subtitrări."
+        )
 
     if out_path:
         target = Path(out_path)

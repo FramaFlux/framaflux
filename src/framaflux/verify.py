@@ -86,11 +86,22 @@ def verify_video(
     check("Audio prezent", bool(info["has_audio"]), info.get("audio_codec") or "lipsă")
 
     expected_audio_rate = 48000
+    montage = bool(
+        plan is not None
+        and (
+            plan.get("mode") == "montage"
+            or (plan.get("timeline") or {}).get("mode") == "montage"
+        )
+    )
+    silent_montage = bool(
+        montage and str((plan.get("audio") or {}).get("source") or "source") != "source"
+    )
     if plan is not None:
         project = plan["project"]
         timeline = plan["timeline"]
         diag = plan.get("diagnostics", {})
         expected_audio_rate = int(plan.get("render", {}).get("audio_rate", 48000))
+        measured["mode"] = "montage" if montage else "slideshow"
 
         check(
             "Rezoluție",
@@ -111,22 +122,53 @@ def verify_video(
         target = float(timeline["target_duration"])
         tolerance = float(timeline.get("duration_tolerance", 5.0))
         plan_duration = float(timeline["duration"])
-        check(
-            "Țintă durată",
-            abs(plan_duration - target) <= tolerance + 1e-6,
-            f"{plan_duration:.2f}s față de ținta {target:.2f}s ±{tolerance:.2f}s",
-        )
         cuts = int(diag.get("cuts", 0))
         cuts_on_beat = int(diag.get("cuts_on_beat", 0))
         ratio = float(diag.get("on_beat_ratio", 0.0))
-        check(
-            "Tăieturi pe ritm",
-            ratio >= 0.9,
-            f"{cuts_on_beat}/{cuts} pe bătaie ({ratio * 100:.0f}%), prag 90%",
-        )
+        if montage:
+            segments = plan.get("segments") or []
+            contiguous = True
+            cursor = 0
+            for segment in segments:
+                start = int(segment.get("start_frame", -1))
+                end = int(segment.get("end_frame", -1))
+                if start != cursor or end <= start:
+                    contiguous = False
+                    break
+                source_out = float(segment.get("source_out", 0.0))
+                if source_out > float(segment.get("clip_duration", source_out)) + 0.05:
+                    contiguous = False
+                    break
+                cursor = end
+            contiguous = contiguous and cursor == int(timeline.get("end_frame", cursor))
+            check(
+                "Structură montaj",
+                contiguous,
+                f"{len(segments)} segmente continue, fără suprapuneri",
+            )
+            check(
+                "Țintă durată",
+                plan_duration <= target + tolerance + 1e-6,
+                f"{plan_duration:.2f}s ≤ țintă {target:.2f}s + {tolerance:.2f}s",
+            )
+            measured["cuts"] = cuts
+            measured["cuts_on_beat"] = None
+            measured["on_beat_ratio"] = None
+            measured["segments"] = len(segments)
+        else:
+            check(
+                "Țintă durată",
+                abs(plan_duration - target) <= tolerance + 1e-6,
+                f"{plan_duration:.2f}s față de ținta {target:.2f}s ±{tolerance:.2f}s",
+            )
+            check(
+                "Tăieturi pe ritm",
+                ratio >= 0.9,
+                f"{cuts_on_beat}/{cuts} pe bătaie ({ratio * 100:.0f}%), prag 90%",
+            )
+            measured["cuts_on_beat"] = cuts_on_beat
+            measured["on_beat_ratio"] = ratio
         measured["cuts"] = cuts
-        measured["cuts_on_beat"] = cuts_on_beat
-        measured["on_beat_ratio"] = ratio
         measured["plan_duration"] = round(plan_duration, 4)
 
     if info["has_audio"]:
@@ -137,7 +179,7 @@ def verify_video(
         )
         loudness = measure_loudness(video)
         measured["loudness_lufs"] = loudness
-        if plan is not None:
+        if plan is not None and not silent_montage:
             target_lufs = float(plan["audio"].get("loudness_lufs", -14.0))
             if loudness is None:
                 check("Volum (LUFS)", False, "nu am putut măsura volumul")
@@ -173,7 +215,10 @@ def summary_line(report: dict[str, Any]) -> str:
     ]
     if m.get("loudness_lufs") is not None:
         parts.append(f"{m['loudness_lufs']:.1f} LUFS")
-    if "cuts" in m:
+    if m.get("mode") == "montage":
+        if m.get("segments") is not None:
+            parts.append(f"{m['segments']} segmente montaj")
+    elif "cuts" in m:
         parts.append(f"{m['cuts']} tăieturi, {m['cuts_on_beat']} pe ritm")
     return " · ".join(parts)
 

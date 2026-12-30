@@ -518,6 +518,11 @@ def build_fcp7_xml(
 ) -> str:
     """Translate a FramaFlux plan into an FCP7 XML (xmeml) document."""
     validate_plan(plan)
+    if plan.get("mode") == "montage" or (plan.get("timeline") or {}).get("mode") == "montage":
+        raise FramaFluxError(
+            "Montajul nu are piesă audio și nu are export Premiere. "
+            "Exportul XML este disponibil pentru Slideshow."
+        )
     project = plan["project"]
     timeline = plan["timeline"]
     segments = plan["segments"]

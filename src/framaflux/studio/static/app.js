@@ -12,8 +12,8 @@
   const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aiff", ".aif", ".wma"];
   const API_KEY = "framaflux.studio.api";
   const TOKEN_KEY = "framaflux.studio.token";
-  const FORM_KEY = "framaflux.studio.form";
-  const FORM_SCOPES = ["#panelSource", "#finalCard1", "#finalCard2", "#finalCard3"];
+  const FORM_KEY = "framaflux.studio.form.v2";
+  const FORM_SCOPES = ["#panelSource", "#panelMontage", "#finalCard1", "#finalCard2", "#finalCard3"];
 
   const state = {
     api: "",
@@ -25,6 +25,7 @@
     mode: "local",
     workflow: "edit",
     editStep: 1,
+    montageStep: 1,
     project: null,
     clips: [],
     music: null,
@@ -32,9 +33,12 @@
     pollTimer: null,
     fonts: null,
     fontsPromise: null,
-    subPollTimer: null,
-    subBusy: false,
     busy: false,
+    /* Montaj (one long recording, no music) */
+    montageSource: "local",
+    montageFile: null,
+    montageUploadId: null,
+    montageBusy: false,
     /* Final-video (no timeline) workflow */
     final: null,
     finalStep: 1,
@@ -44,7 +48,6 @@
     finalPollTimer: null,
     finalBusy: false,
     finalStyleApplied: false,
-    subPositionYDirty: false,
     finalPositionYDirty: false,
     clipPick: { available: [], selected: [] },
     finalPrev: { transcript: null, subtitles: null, render: null },
@@ -130,8 +133,6 @@
     [
       ["#finalColor", "#finalColorHex"],
       ["#finalHighlight", "#finalHighlightHex"],
-      ["#subColor", "#subColorHex"],
-      ["#subHighlight", "#subHighlightHex"],
     ].forEach(([picker, hex]) => {
       const value = payload[hex.slice(1)];
       if (value && normHex(value)) setColorPair(picker, hex, value);
@@ -374,6 +375,20 @@
     error: "eroare",
   };
 
+  const isMontagePlan = (project) => {
+    const plan = project?.plan || {};
+    return (
+      project?.workflow === "montage" ||
+      plan.mode === "montage" ||
+      plan.timeline?.mode === "montage"
+    );
+  };
+
+  const normalizeWorkflow = (workflow) =>
+    workflow === "montage" ? "montage" : workflow === "final" ? "final" : "edit";
+
+  const RECENT_BADGE = { final: "subtitrare", montage: "montaj" };
+
   const loadProjects = async () => {
     const container = $("#recentProjects");
     try {
@@ -382,7 +397,10 @@
         api("/api/final/projects").catch(() => ({ projects: [] })),
       ]);
       const projects = [
-        ...(editPayload?.projects || []).map((p) => ({ ...p, kind: "edit" })),
+        ...(editPayload?.projects || []).map((p) => ({
+          ...p,
+          kind: p.workflow === "montage" ? "montage" : "edit",
+        })),
         ...(finalPayload?.projects || []).map((p) => ({ ...p, kind: "final" })),
       ].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
       if (!projects.length) {
@@ -392,6 +410,7 @@
       container.innerHTML = projects
         .map((project) => {
           const isFinal = project.kind === "final";
+          const badge = RECENT_BADGE[project.kind];
           const stateLabel = RECENT_STATE[project.status] || project.status || "";
           const meta = [fmtDate(project.created_at), project.duration ? fmtDur(project.duration) : ""]
             .filter(Boolean)
@@ -400,7 +419,7 @@
           return `
             <div class="recent-row${pinned ? " is-pinned" : ""}">
               <button class="recent-item" type="button" data-project="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}">
-                <strong>${escapeHtml(project.name || "Proiect")}${isFinal ? '<span class="recent-kind">video final</span>' : ""}</strong>
+                <strong>${escapeHtml(project.name || "Proiect")}${badge ? `<span class="recent-kind">${escapeHtml(badge)}</span>` : ""}</strong>
                 <small>${escapeHtml(meta)} <span class="recent-state">· ${escapeHtml(stateLabel)}</span></small>
               </button>
               <button class="recent-pin${pinned ? " is-pinned" : ""}" type="button" data-pin="${escapeHtml(project.id)}" data-kind="${isFinal ? "final" : "edit"}" data-pinned="${pinned ? "true" : "false"}" title="${pinned ? "Scoate din fixate" : "Fixează proiectul sus"}" aria-label="${pinned ? "Scoate din fixate" : "Fixează proiectul"} ${escapeHtml(project.name || "")}">${pinned ? "★" : "☆"}</button>
@@ -442,40 +461,68 @@
     }
   };
 
+  const updateWorkflowChrome = () => {
+    const workflow = state.workflow;
+    [
+      ["#modeEdit", "edit"],
+      ["#modeMontage", "montage"],
+      ["#modeFinal", "final"],
+    ].forEach(([selector, key]) => {
+      const btn = $(selector);
+      const active = workflow === key;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    $("#editSteps").classList.toggle("hidden", workflow !== "edit");
+    $("#montageSteps").classList.toggle("hidden", workflow !== "montage");
+    $("#finalSteps").classList.toggle("hidden", workflow !== "final");
+  };
+
   const setWorkflow = (workflow) => {
-    state.workflow = workflow === "final" ? "final" : "edit";
-    const isFinal = state.workflow === "final";
-    $("#modeEdit").classList.toggle("is-active", !isFinal);
-    $("#modeFinal").classList.toggle("is-active", isFinal);
-    $("#modeEdit").setAttribute("aria-selected", String(!isFinal));
-    $("#modeFinal").setAttribute("aria-selected", String(isFinal));
-    $("#editSteps").classList.toggle("hidden", isFinal);
-    $("#finalSteps").classList.toggle("hidden", !isFinal);
-    if (isFinal) {
-      ["#panelSource", "#panelPlan", "#panelRender"].forEach((sel) => $(sel).classList.add("hidden"));
+    state.workflow = normalizeWorkflow(workflow);
+    updateWorkflowChrome();
+    if (state.workflow === "final") {
+      ["#panelSource", "#panelMontage", "#panelPlan", "#panelRender"].forEach((sel) =>
+        $(sel).classList.add("hidden")
+      );
       $("#panelFinal").classList.remove("hidden");
       setFinalStep(state.finalStep || 1, false);
     } else {
       $("#panelFinal").classList.add("hidden");
-      setStep(state.editStep || 1);
+      const step = state.workflow === "montage" ? state.montageStep || 1 : state.editStep || 1;
+      setStep(step);
     }
   };
 
-  const setStep = (step) => {
-    state.editStep = step;
+  const setStep = (requested) => {
+    const montage = state.workflow === "montage";
     const project = state.project;
-    const hasPlan = Boolean(project?.plan);
-    const hasResult = Boolean(project?.result?.output);
-    const rendering = project?.status === "rendering";
+    const projectMatches = Boolean(project) && isMontagePlan(project) === montage;
+    const hasPlan = projectMatches && Boolean(project?.plan);
+    const hasResult = projectMatches && Boolean(project?.result?.output);
+    const rendering = projectMatches && ["rendering", "queued"].includes(project?.status);
+    let step = Math.min(3, Math.max(1, Number(requested) || 1));
+    if (step === 2 && !hasPlan) step = 1;
+    if (step === 3 && !(hasPlan || hasResult || rendering)) step = 1;
+    if (montage) state.montageStep = step;
+    else state.editStep = step;
+    const stepsRoot = montage ? "#montageSteps" : "#editSteps";
 
-    $$("#editSteps .step-link").forEach((link) => {
+    $$(`${stepsRoot} .step-link`).forEach((link) => {
       const n = Number(link.dataset.step);
       link.classList.toggle("is-active", n === step);
-      link.classList.toggle("is-disabled", n === 2 ? !hasPlan : n === 3 ? !(hasPlan || hasResult || rendering) : false);
-      link.classList.toggle("is-done", n === 2 ? hasPlan && step !== 2 : n === 3 ? hasResult && step !== 3 : false);
+      link.classList.toggle(
+        "is-disabled",
+        n === 2 ? !hasPlan : n === 3 ? !(hasPlan || hasResult || rendering) : false
+      );
+      link.classList.toggle(
+        "is-done",
+        n === 2 ? hasPlan && step !== 2 : n === 3 ? hasResult && step !== 3 : false
+      );
     });
 
-    $("#panelSource").classList.toggle("hidden", step !== 1);
+    $("#panelSource").classList.toggle("hidden", montage || step !== 1);
+    $("#panelMontage").classList.toggle("hidden", !montage || step !== 1);
     $("#panelPlan").classList.toggle("hidden", step !== 2);
     $("#panelRender").classList.toggle("hidden", step !== 3);
     $("#panelFinal").classList.add("hidden");
@@ -488,7 +535,7 @@
     state.mode = mode === "upload" ? "upload" : "local";
     $("#sourceLocal").classList.toggle("hidden", state.mode !== "local");
     $("#sourceUpload").classList.toggle("hidden", state.mode !== "upload");
-    $$(".seg-btn").forEach((btn) => {
+    $$("#panelSource .seg-btn[data-mode]").forEach((btn) => {
       const active = btn.dataset.mode === state.mode;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-selected", String(active));
@@ -742,7 +789,175 @@
     }
   };
 
+  /* ── Montaj (one long recording, no music) ─────────────────── */
+
+  const MONTAGE_FORMATS = {
+    "9x16-1080": { width: 1080, height: 1920, fps: 30 },
+    "16x9-1080": { width: 1920, height: 1080, fps: 30 },
+    "16x9-720": { width: 1280, height: 720, fps: 30 },
+  };
+
+  const montageFormat = (id) => {
+    const known = (state.defaults?.formats || []).find((f) => f.id === id);
+    return known || MONTAGE_FORMATS[id] || MONTAGE_FORMATS["9x16-1080"];
+  };
+
+  const setMontageStatus = (message, kind = "") => {
+    const el = $("#montageCreateStatus");
+    if (!el) return;
+    el.textContent = message || "";
+    el.classList.toggle("is-error", kind === "error");
+    el.classList.toggle("is-busy", kind === "busy");
+  };
+
+  const validateMontageForm = () => {
+    const btn = $("#montageCreateBtn");
+    if (!btn) return false;
+    const ready =
+      state.montageSource === "local"
+        ? Boolean($("#montageVideoPath").value.trim())
+        : Boolean(state.montageFile);
+    btn.disabled = !ready || state.montageBusy;
+    return ready;
+  };
+
+  const setMontageSource = (mode) => {
+    state.montageSource = mode === "upload" ? "upload" : "local";
+    $("#montageSourceLocal").classList.toggle("hidden", state.montageSource !== "local");
+    $("#montageSourceUpload").classList.toggle("hidden", state.montageSource !== "upload");
+    $("#montageTabLocal").classList.toggle("is-active", state.montageSource === "local");
+    $("#montageTabUpload").classList.toggle("is-active", state.montageSource === "upload");
+    $("#montageTabLocal").setAttribute("aria-selected", String(state.montageSource === "local"));
+    $("#montageTabUpload").setAttribute("aria-selected", String(state.montageSource === "upload"));
+    validateMontageForm();
+  };
+
+  const setMontageFile = (fileList) => {
+    const file = Array.from(fileList || [])[0];
+    if (!file) return;
+    if (!VIDEO_EXT.includes(ext(file.name))) {
+      toast("Filmarea trebuie să fie un fișier video (MP4, MOV, MKV...).", true);
+      return;
+    }
+    state.montageFile = file;
+    state.montageUploadId = null;
+    const meta = $("#montageUploadMeta");
+    meta.textContent = `${file.name} · ${fmtBytes(file.size)}`;
+    meta.classList.add("has-files");
+    validateMontageForm();
+  };
+
+  const montageSettingsFromForm = () => {
+    const format = montageFormat($("#montageFormat").value);
+    return {
+      name: $("#montageName").value.trim() || null,
+      mode: $("#montageMode").value,
+      target_duration: num($("#montageTarget").value, 60),
+      segment_length: num($("#montageSegment").value, 4),
+      min_silence: num($("#montageMinSilence").value, 0.35),
+      silence_db: num($("#montageSilenceDb").value, -35),
+      width: format.width,
+      height: format.height,
+      fps: format.fps,
+      fade_out: num($("#montageFadeOut").value, 1.5),
+      loudness_lufs: num($("#montageLoudness").value, -14),
+    };
+  };
+
+  const createMontageProject = async () => {
+    if (state.montageBusy || !validateMontageForm()) return;
+    state.montageBusy = true;
+    validateMontageForm();
+    setMontageStatus("Analizez filmarea...", "busy");
+    try {
+      const settings = montageSettingsFromForm();
+      let project;
+      if (state.montageSource === "local") {
+        setMontageStatus("Detectez pauzele și construiesc montajul...", "busy");
+        project = await postJson("/api/projects/montage/local", {
+          video: $("#montageVideoPath").value.trim(),
+          settings,
+        });
+      } else {
+        const limit = (state.defaults?.max_upload_mb || 4096) * 1024 * 1024;
+        if (state.montageFile.size > limit) {
+          throw new ApiError(`Filmarea depășește limita de ${fmtBytes(limit)}.`, 413);
+        }
+        if (!state.montageUploadId) {
+          setMontageStatus("Încarc filmarea...", "busy");
+          const form = new FormData();
+          form.append("file", state.montageFile, state.montageFile.name);
+          const uploaded = await api("/api/montage/uploads", { method: "POST", body: form });
+          state.montageUploadId = uploaded.upload_id;
+        }
+        setMontageStatus("Detectez pauzele și construiesc montajul...", "busy");
+        project = await postJson("/api/projects/montage/upload", {
+          upload_id: state.montageUploadId,
+          settings,
+        });
+      }
+      setMontageStatus("");
+      state.project = project;
+      showProject(project);
+      toast("Montaj construit. Verifică segmentele înainte de randare.");
+      loadProjects();
+    } catch (error) {
+      setMontageStatus(error.message, "error");
+      toast(error.message, true);
+    } finally {
+      state.montageBusy = false;
+      validateMontageForm();
+    }
+  };
+
+  const montageReplan = async () => {
+    if (!state.project || state.busy) return;
+    state.busy = true;
+    const button = $("#montageReplanBtn");
+    button.disabled = true;
+    button.textContent = "Regenerez...";
+    try {
+      const base = state.project.settings || {};
+      const settings = {
+        ...base,
+        mode: $("#replanMontageMode").value,
+        target_duration: num($("#replanMontageTarget").value, 60),
+        segment_length: num($("#replanMontageSegment").value, 4),
+        min_silence: num($("#replanMontageSilence").value, 0.35),
+        silence_db: num($("#replanMontageSilenceDb").value, -35),
+      };
+      const project = await postJson(
+        `/api/projects/${encodeURIComponent(state.project.id)}/montage/replan`,
+        { settings }
+      );
+      showProject(project);
+      toast("Montaj regenerat.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      state.busy = false;
+      button.disabled = false;
+      button.textContent = "Regenerează";
+    }
+  };
+
   /* ── Plan view ─────────────────────────────────────────────── */
+
+  const montageModeText = (mode) =>
+    ({
+      pauses: "taie pauzele",
+      highlights: "momentele cele mai bune",
+    })[mode] || String(mode || "automat");
+
+  const applyPlanView = (montage) => {
+    $("#effectsCard").classList.toggle("hidden", montage);
+    $("#replanEditCard").classList.toggle("hidden", montage);
+    $("#montageReplanCard").classList.toggle("hidden", !montage);
+    $("#planPremiereBtn").classList.toggle("hidden", montage);
+    $$("#planHeadRow [data-col]").forEach((th) => {
+      th.textContent = montage ? th.dataset.montage : th.dataset.edit;
+    });
+  };
 
   const showProject = (project) => {
     state.project = project;
@@ -751,52 +966,85 @@
     const diag = plan.diagnostics || {};
     const info = plan.project || {};
     const name = info.name || "Proiect FramaFlux";
+    const montage = isMontagePlan(project);
+    state.workflow = montage ? "montage" : "edit";
+    updateWorkflowChrome();
+    applyPlanView(montage);
 
     $("#planTitle").textContent = name;
-    const mode = diag.used_cut_mode || "music";
-    let subtitle = `${diag.segments || 0} segmente · tăieturi alese automat după muzică`;
-    if (mode === "fixed") {
-      subtitle = diag.cut_fallback
-        ? `${diag.segments || 0} segmente · ritm fix de rezervă (${timeline.cut_every_beats ?? 2} bătăi)`
-        : `${diag.segments || 0} segmente · tăieturi fixe la fiecare ${timeline.cut_every_beats ?? 2} bătăi`;
-    }
-    if (diag.order_used === "chronological") {
-      subtitle += " · ordine cronologică după ora filmării";
-    }
-    if (plan.clips?.selection_applied && plan.clips?.selected_count < plan.clips?.count) {
-      subtitle += ` · ${plan.clips.selected_count} din ${plan.clips.count} clipuri alese după interes`;
-    }
-    $("#planSubtitle").textContent = subtitle;
+    const audioSource = String(diag.audio_source || plan.audio?.source || "source");
 
-    const spacingValue =
-      diag.cut_spacing_min != null && mode === "music"
-        ? `${diag.cut_spacing_min}–${diag.cut_spacing_max} bătăi`
-        : `${timeline.cut_every_beats ?? 2} bătăi`;
-    const selectedCount = plan.clips?.selected_count;
-    const totalClips = plan.clips?.count;
-    const uniqueClips =
-      selectedCount != null && totalClips != null && selectedCount < totalClips
-        ? `${diag.unique_clips_used ?? 0}/${selectedCount} din ${totalClips}`
-        : `${diag.unique_clips_used ?? 0}/${totalClips ?? "—"}`;
-    const stats = [
-      ["DURATĂ", fmtDur(timeline.duration), "is-gold"],
-      ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—", ""],
-      ["SEGMENTE", String(diag.segments ?? "—"), ""],
-      ["TĂIETURI PE RITM", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`, "is-gold"],
-      ["RITM", spacingValue, ""],
-      ["INTERES CADRE", diag.average_interest != null ? `${Math.round(diag.average_interest * 100)}%` : "—", ""],
-      ["ORDINE", diag.order_used === "chronological" ? "Cronologică" : "Folder", ""],
-      ["CLIPURI UNICE", uniqueClips, ""],
-    ];
-    $("#planStats").innerHTML = stats
-      .map(
-        ([label, value, cls]) => `
-        <div class="stat">
-          <div class="stat-label">${escapeHtml(label)}</div>
-          <div class="stat-value ${cls}">${escapeHtml(value)}</div>
-        </div>`
-      )
-      .join("");
+    if (montage) {
+      const usedMode = diag.used_cut_mode || timeline.cut_mode || "highlights";
+      let subtitle = `${diag.segments || 0} segmente · ${montageModeText(usedMode)} · fără muzică`;
+      if (audioSource === "silent") subtitle += " · fără pistă audio";
+      $("#planSubtitle").textContent = subtitle;
+
+      const stats = [
+        ["DURATĂ", fmtDur(timeline.duration), "is-gold"],
+        ["SEGMENTE", String(diag.segments ?? "—"), ""],
+        ["TĂIETURI", String(diag.cuts ?? "—"), ""],
+        ["STRATEGIE", montageModeText(usedMode), ""],
+        ["AUDIO", audioSource === "silent" ? "Fără audio" : "Sursa originală", ""],
+        ["FILMARE", fmtDur(diag.original_duration), ""],
+        ["PAUZE TĂIATE", fmtDur(diag.silence_seconds), ""],
+        ["INTERES CADRE", diag.average_interest != null ? `${Math.round(diag.average_interest * 100)}%` : "—", ""],
+      ];
+      $("#planStats").innerHTML = stats
+        .map(
+          ([label, value, cls]) => `
+          <div class="stat">
+            <div class="stat-label">${escapeHtml(label)}</div>
+            <div class="stat-value ${cls}">${escapeHtml(value)}</div>
+          </div>`
+        )
+        .join("");
+    } else {
+      const mode = diag.used_cut_mode || "music";
+      let subtitle = `${diag.segments || 0} segmente · tăieturi alese automat după muzică`;
+      if (mode === "fixed") {
+        subtitle = diag.cut_fallback
+          ? `${diag.segments || 0} segmente · ritm fix de rezervă (${timeline.cut_every_beats ?? 2} bătăi)`
+          : `${diag.segments || 0} segmente · tăieturi fixe la fiecare ${timeline.cut_every_beats ?? 2} bătăi`;
+      }
+      if (diag.order_used === "chronological") {
+        subtitle += " · ordine cronologică după ora filmării";
+      }
+      if (plan.clips?.selection_applied && plan.clips?.selected_count < plan.clips?.count) {
+        subtitle += ` · ${plan.clips.selected_count} din ${plan.clips.count} clipuri alese după interes`;
+      }
+      $("#planSubtitle").textContent = subtitle;
+
+      const spacingValue =
+        diag.cut_spacing_min != null && mode === "music"
+          ? `${diag.cut_spacing_min}–${diag.cut_spacing_max} bătăi`
+          : `${timeline.cut_every_beats ?? 2} bătăi`;
+      const selectedCount = plan.clips?.selected_count;
+      const totalClips = plan.clips?.count;
+      const uniqueClips =
+        selectedCount != null && totalClips != null && selectedCount < totalClips
+          ? `${diag.unique_clips_used ?? 0}/${selectedCount} din ${totalClips}`
+          : `${diag.unique_clips_used ?? 0}/${totalClips ?? "—"}`;
+      const stats = [
+        ["DURATĂ", fmtDur(timeline.duration), "is-gold"],
+        ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—", ""],
+        ["SEGMENTE", String(diag.segments ?? "—"), ""],
+        ["TĂIETURI PE RITM", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`, "is-gold"],
+        ["RITM", spacingValue, ""],
+        ["INTERES CADRE", diag.average_interest != null ? `${Math.round(diag.average_interest * 100)}%` : "—", ""],
+        ["ORDINE", diag.order_used === "chronological" ? "Cronologică" : "Folder", ""],
+        ["CLIPURI UNICE", uniqueClips, ""],
+      ];
+      $("#planStats").innerHTML = stats
+        .map(
+          ([label, value, cls]) => `
+          <div class="stat">
+            <div class="stat-label">${escapeHtml(label)}</div>
+            <div class="stat-value ${cls}">${escapeHtml(value)}</div>
+          </div>`
+        )
+        .join("");
+    }
 
     const warnings = diag.warnings || [];
     const warningsEl = $("#planWarnings");
@@ -812,17 +1060,19 @@
       const learned = plan.style;
       const subtitleStyle = learned?.subtitle?.style;
       const bits = [];
-      if (model) {
-        bits.push(
-          `Model de stil folosit: ${escapeHtml(model.path)} · ${Number(model.references) || 0} referințe în bibliotecă`
-        );
-      } else if (learned) {
-        bits.push(`Stil învățat aplicat · ${Number(learned.count) || 0} referințe`);
-      }
-      if (subtitleStyle) {
-        bits.push(
-          `subtitrare ${escapeHtml(subtitleStyle.font || "")} ${escapeHtml(String(subtitleStyle.font_size || ""))}px · ${escapeHtml(subtitleStyle.color || "")} → ${escapeHtml(subtitleStyle.highlight || "")}${subtitleStyle.uppercase ? " · MAJUSCULE" : ""} · ${escapeHtml(subtitleStyle.position || "bottom")}`
-        );
+      if (!montage) {
+        if (model) {
+          bits.push(
+            `Model de stil folosit: ${escapeHtml(model.path)} · ${Number(model.references) || 0} referințe în bibliotecă`
+          );
+        } else if (learned) {
+          bits.push(`Stil învățat aplicat · ${Number(learned.count) || 0} referințe`);
+        }
+        if (subtitleStyle) {
+          bits.push(
+            `stil subtitrare învățat: ${escapeHtml(subtitleStyle.font || "")} ${escapeHtml(String(subtitleStyle.font_size || ""))}px · ${escapeHtml(subtitleStyle.color || "")} → ${escapeHtml(subtitleStyle.highlight || "")}${subtitleStyle.uppercase ? " · MAJUSCULE" : ""} · ${escapeHtml(subtitleStyle.position || "bottom")}`
+          );
+        }
       }
       modelNote.classList.toggle("hidden", !bits.length);
       modelNote.innerHTML = bits.length
@@ -836,7 +1086,19 @@
         segment.source_interest != null
           ? ` · interes cadru ${Math.round(Number(segment.source_interest) * 100)}%`
           : "";
-      const reason = segment.cut_reason || "bătaie";
+      const reason = segment.cut_reason || (montage ? "segment" : "bătaie");
+      if (montage) {
+        return `
+          <tr class="${segment.index === 1 ? "is-first" : ""}">
+            <td class="mono">${String(segment.index).padStart(2, "0")}</td>
+            <td class="clip-name" title="${escapeHtml(segment.clip)}">${escapeHtml(segment.clip)}</td>
+            <td class="mono" title="Fereastră din filmare${interest}">${fmtDur(segment.source_in)} → ${fmtDur(segment.source_out)}</td>
+            <td class="mono">${fmtDur(segment.duration)}</td>
+            <td class="mono">${fmtDur(segment.timeline_start)}</td>
+            <td class="mono">${escapeHtml(String(segment.frames ?? "—"))}</td>
+            <td><span class="cut-reason">${escapeHtml(reason)}</span></td>
+          </tr>`;
+      }
       return `
         <tr class="${segment.index === 1 ? "is-first" : ""}">
           <td class="mono">${String(segment.index).padStart(2, "0")}</td>
@@ -854,33 +1116,47 @@
     });
     $("#planRows").innerHTML = rows.join("");
     $("#segmentCount").textContent = `${rows.length} segmente`;
-    const rhythm =
-      diag.cut_spacing_min != null && mode === "music"
-        ? `ritm ${diag.cut_spacing_min}–${diag.cut_spacing_max} bătăi · `
-        : "";
-    $("#planSummary").textContent =
-      `${fmtDur(timeline.duration)} · ${diag.bpm ? diag.bpm.toFixed(1) : "—"} BPM · ` +
-      `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0} tăieturi pe ritm · ${rhythm}` +
-      `${diag.repeated_uses || 0} refolosiri`;
-
-    const settings = project.settings || {};
-    if ($("#styleModelPath")) $("#styleModelPath").value = settings.model || "";
-    $("#replanTarget").value = settings.target_duration ?? 60;
-    $("#replanClips").value = settings.target_clips ?? 0;
-    setCutChoice($("#replanCut"), settings);
-    $("#replanOrder").value = settings.order || "chronological";
-    if ($("#manualClips")) {
-      const order = settings.clip_order || [];
-      $("#manualClips").checked = order.length > 0;
-      $("#manualClipsBox").classList.toggle("hidden", order.length === 0);
-      state.clipPick.selected = [...order];
-      state.clipPick.available = [];
-      renderClipPick();
+    if (montage) {
+      $("#planSummary").textContent =
+        `${fmtDur(timeline.duration)} · ${diag.segments ?? rows.length} segmente · ` +
+        `${diag.cuts ?? 0} tăieturi · ${montageModeText(diag.used_cut_mode || timeline.cut_mode || "highlights")} · ` +
+        `${audioSource === "silent" ? "fără audio" : "audio din filmarea sursă"}`;
+    } else {
+      const mode = diag.used_cut_mode || "music";
+      const rhythm =
+        diag.cut_spacing_min != null && mode === "music"
+          ? `ritm ${diag.cut_spacing_min}–${diag.cut_spacing_max} bătăi · `
+          : "";
+      $("#planSummary").textContent =
+        `${fmtDur(timeline.duration)} · ${diag.bpm ? diag.bpm.toFixed(1) : "—"} BPM · ` +
+        `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0} tăieturi pe ritm · ${rhythm}` +
+        `${diag.repeated_uses || 0} refolosiri`;
     }
 
-    renderSubtitleJobState(project);
-    loadFonts().then(() => applySubtitleState(project));
-    if (project.subtitles?.status === "running") startSubPolling();
+    const settings = project.settings || {};
+    if (montage) {
+      $("#replanMontageMode").value = settings.mode || "auto";
+      $("#replanMontageTarget").value = settings.target_duration ?? timeline.target_duration ?? 60;
+      $("#replanMontageSegment").value = settings.segment_length ?? 4;
+      $("#replanMontageSilence").value = settings.min_silence ?? 0.35;
+      $("#replanMontageSilenceDb").value = settings.silence_db ?? -35;
+    } else {
+      if ($("#styleModelPath")) $("#styleModelPath").value = settings.model || "";
+      $("#replanTarget").value = settings.target_duration ?? 60;
+      $("#replanClips").value = settings.target_clips ?? 0;
+      setCutChoice($("#replanCut"), settings);
+      $("#replanOrder").value = settings.order || "chronological";
+      if ($("#manualClips")) {
+        const order = settings.clip_order || [];
+        $("#manualClips").checked = order.length > 0;
+        $("#manualClipsBox").classList.toggle("hidden", order.length === 0);
+        state.clipPick.selected = [...order];
+        state.clipPick.available = [];
+        renderClipPick();
+      }
+    }
+
+    updateRenderButton();
     setStep(2);
   };
 
@@ -980,31 +1256,6 @@
     return `${font.family} — fără diacritice`;
   };
 
-  const syncSubtitlePreview = () => {
-    const preview = $("#subtitlePreview");
-    if (!preview) return;
-    const select = $("#subFont");
-    const chosen = (state.fonts?.fonts || []).find((f) => f.family === select.value);
-    const base = normHex($("#subColorHex").value) || $("#subColor").value.toUpperCase();
-    const highlight = normHex($("#subHighlightHex").value) || $("#subHighlight").value.toUpperCase();
-    const size = Math.max(20, Math.min(42, Math.round(num($("#subSize").value, 62) * 0.48)));
-    preview.style.fontFamily = `"${(select.value || "Arial").replaceAll('"', "")}", "Segoe UI", sans-serif`;
-    preview.style.fontWeight = "700";
-    preview.style.fontSize = `${size}px`;
-    preview.style.textTransform = $("#subCase").value === "upper" ? "uppercase" : "none";
-    preview.style.fontStyle = "normal";
-    $$("#subtitlePreview .sub-preview-word").forEach((word) => {
-      word.style.color = word.dataset.preview === "hi" ? highlight : base;
-    });
-    const hint = $("#subFontHint");
-    if (hint) {
-      hint.textContent =
-        chosen && chosen.diacritics === false
-          ? "⚠ Fontul ales nu are toate diacriticele românești — se generează cu excepție (posibile pătrățele la ă â î ș ț)."
-          : "✓ = are toate diacriticele românești (ă â î ș ț și majuscule).";
-    }
-  };
-
   const HINT_OK = "✓ = are toate diacriticele românești (ă â î ș ț și majuscule).";
   const HINT_MISSING =
     "⚠ Fontul ales nu are toate diacriticele românești — se generează cu excepție (posibile pătrățele la ă â î ș ț).";
@@ -1043,11 +1294,6 @@
     if (hint) hint.textContent = chosen && chosen.diacritics === false ? HINT_MISSING : HINT_OK;
   };
 
-  const populateFontSelect = (preferred) => {
-    fillFontSelect($("#subFont"), $("#subFontHint"), $("#subShowAll").checked, preferred, state.fonts);
-    syncSubtitlePreview();
-  };
-
   const populateFinalFontSelect = (preferred) => {
     fillFontSelect($("#finalFont"), $("#finalFontHint"), $("#finalShowAll").checked, preferred, state.fonts);
     syncFinalStylePreview();
@@ -1059,79 +1305,22 @@
     state.fontsPromise = api("/api/fonts")
       .then((payload) => {
         state.fonts = payload;
-        populateFontSelect();
         populateFinalFontSelect();
         return payload;
       })
       .catch((error) => {
         state.fonts = { fonts: [], default: "Arial", style: {}, error: error.message };
-        populateFontSelect();
         populateFinalFontSelect();
         return state.fonts;
       });
     return state.fontsPromise;
   };
 
-  const subtitleStyle = () => {
-    const color = normHex($("#subColorHex").value);
-    const highlight = normHex($("#subHighlightHex").value);
-    if (!color) {
-      throw new Error("Culoarea de bază nu este validă. Folosește hexazecimal, de exemplu #FFFFFF.");
-    }
-    if (!highlight) {
-      throw new Error("Culoarea cuvântului rostit nu este validă. Folosește hexazecimal, de exemplu #FFD24A.");
-    }
-    const defaults = state.fonts?.style || {};
-    return {
-      font: $("#subFont").value || defaults.font || "Arial",
-      font_size: Math.round(num($("#subSize").value, 62)),
-      bold: defaults.bold ?? true,
-      italic: defaults.italic ?? false,
-      color,
-      highlight,
-      outline_color: defaults.outline_color || "#000000",
-      outline: num($("#subOutline").value, 4),
-      shadow: num($("#subShadow").value, 2),
-      position: $("#subPosition").value,
-      position_y: state.subPositionYDirty ? num($("#subPositionY").value, 50) / 100 : undefined,
-      margin_v: defaults.margin_v ?? 90,
-      max_chars: defaults.max_chars ?? 40,
-      max_words: Math.round(num($("#subMaxWords").value, 6)),
-      max_duration: defaults.max_duration ?? 3.5,
-      highlight_mode: $("#subMode").value,
-      uppercase: $("#subCase").value === "upper",
-      lead_in: defaults.lead_in ?? 0.08,
-      hold: defaults.hold ?? 0.35,
-    };
-  };
-
-  const stopSubPolling = () => {
-    if (state.subPollTimer) {
-      clearTimeout(state.subPollTimer);
-      state.subPollTimer = null;
-    }
-  };
-
-  const setSubProgress = (text, kind = "") => {
-    const el = $("#subProgress");
-    if (!el) return;
-    el.textContent = text || "";
-    el.classList.toggle("is-error", kind === "error");
-    el.classList.toggle("is-done", kind === "done");
-    el.classList.toggle("is-busy", kind === "busy");
-  };
-
   const updateRenderButton = () => {
     const btn = $("#renderBtn");
     if (!btn) return;
-    const sub = state.project?.subtitles;
-    const burn = $("#subBurn")?.checked;
-    const withSubs = Boolean(sub && sub.status === "done" && (sub.stats?.cues || 0) > 0 && burn);
-    const withFx = Boolean($("#fxEnabled")?.checked);
-    let label = "Randează";
-    if (withSubs) label += " cu subtitrări";
-    if (withFx) label += withSubs ? " + efecte" : " cu efecte";
-    btn.innerHTML = `${label} <span aria-hidden="true">→</span>`;
+    const withFx = state.workflow !== "montage" && Boolean($("#fxEnabled")?.checked);
+    btn.innerHTML = `${withFx ? "Randează cu efecte" : "Randează"} <span aria-hidden="true">→</span>`;
   };
 
   const effectsFromForm = () => {
@@ -1203,200 +1392,7 @@
       .join("");
   };
 
-  const showSubtitleCues = (sub) => {
-    fillCuePreview($("#subCues"), $("#subPreviewNote"), sub.cues || [], sub.cues_total, sub.style);
-  };
-
-  const renderSubtitleJobState = (project) => {
-    const sub = project?.subtitles;
-    const button = $("#subGenerateBtn");
-    const resultEl = $("#subResult");
-    const warningsEl = $("#subWarnings");
-    if (!sub) {
-      button.disabled = false;
-      button.textContent = "Generează subtitrările";
-      setSubProgress("");
-      resultEl.classList.add("hidden");
-      warningsEl.classList.add("hidden");
-      updateRenderButton();
-      return;
-    }
-    if (sub.status === "running") {
-      button.disabled = true;
-      button.textContent = "Se generează...";
-      setSubProgress(sub.progress || "Transcriu...", "busy");
-      resultEl.classList.add("hidden");
-      updateRenderButton();
-      return;
-    }
-    button.disabled = false;
-    button.textContent = sub.status === "done" ? "Regenerează subtitrările" : "Generează subtitrările";
-    updateRenderButton();
-    if (sub.status === "error") {
-      setSubProgress(sub.error || "Generarea subtitrărilor a eșuat.", "error");
-      resultEl.classList.add("hidden");
-      warningsEl.classList.add("hidden");
-      return;
-    }
-    const stats = sub.stats || {};
-    const style = sub.style || {};
-    const warnings = sub.warnings || [];
-    warningsEl.classList.toggle("hidden", !warnings.length);
-    warningsEl.innerHTML = warnings.length
-      ? `<strong>Atenție</strong><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
-      : "";
-    if (!stats.cues) {
-      setSubProgress("Niciun cuvânt de subtitrat găsit.", "error");
-      resultEl.classList.add("hidden");
-      return;
-    }
-    setSubProgress(`✓ ${stats.cues} captions · ${stats.words} cuvinte`, "done");
-    resultEl.classList.remove("hidden");
-    const modeLabel =
-      { jump: "karaoke clasic", sweep: "umplere lină", active: "doar cuvântul rostit" }[
-        style.highlight_mode
-      ] || "karaoke";
-    const segs =
-      stats.segments_with_speech != null
-        ? ` · ${stats.segments_with_speech}/${stats.segments} segmente cu vorbire`
-        : "";
-    const sourceText = stats.source === "music" ? "vorbirea din piesă" : "vorbirea din clipuri";
-    const cached = stats.cached_clips ? ` · ${stats.cached_clips} din cache` : "";
-    const engineText =
-      stats.device === "cache" ? "din cache" : `${stats.device}/${stats.compute_type}`;
-    $("#subSummary").textContent =
-      `${stats.cues} captions · ${stats.words} cuvinte${segs} · font ${style.font} ${style.font_size} px · ` +
-      `${style.color} → ${style.highlight} (${modeLabel}) · ${sourceText} · ` +
-      `${stats.model}/${stats.language || "auto"} · ${engineText}${cached ? "" : cached}`;
-    const slug = project?.plan?.project?.slug || "framaflux";
-    const ass = $("#subDownloadAss");
-    if (sub.ass_url) ass.href = authUrl(`${sub.ass_url}?v=${Date.now()}`);
-    ass.setAttribute("download", `${slug}_subtitrari.ass`);
-    const srt = $("#subDownloadSrt");
-    if (sub.srt_url) srt.href = authUrl(`${sub.srt_url}?v=${Date.now()}`);
-    srt.setAttribute("download", `${slug}_subtitrari.srt`);
-    const overlayMov = $("#subOverlayMov");
-    if (overlayMov && project?.id) {
-      overlayMov.href = authUrl(`/api/projects/${encodeURIComponent(project.id)}/overlay.mov`);
-      overlayMov.setAttribute("download", `${slug}_strat_subtitrare.mov`);
-    }
-    const overlayXml = $("#subPremiereOverlayXml");
-    if (overlayXml && project?.id) {
-      overlayXml.href = authUrl(`/api/projects/${encodeURIComponent(project.id)}/premiere-overlay.xml`);
-      overlayXml.setAttribute("download", `${slug}_cu_strat.xml`);
-    }
-    showSubtitleCues(sub);
-  };
-
-  const startSubPolling = () => {
-    stopSubPolling();
-    const tick = async () => {
-      if (!state.project) return;
-      try {
-        const project = await api(`/api/projects/${encodeURIComponent(state.project.id)}`);
-        if (state.project && state.project.id === project.id) {
-          state.project.subtitles = project.subtitles;
-          renderSubtitleJobState(project);
-        }
-        const sub = project.subtitles;
-        if (sub && sub.status === "running") {
-          state.subPollTimer = setTimeout(tick, 900);
-          return;
-        }
-        stopSubPolling();
-        if (sub?.status === "done") {
-          const cues = sub.stats?.cues || 0;
-          toast(
-            cues
-              ? "Subtitrări gata. Le poți descărca sau randa direct, cu ele arse în video."
-              : "Transcrierea s-a terminat, dar nu am găsit vorbire de subtitrat."
-          );
-        } else if (sub?.status === "error") {
-          toast(sub.error || "Generarea subtitrărilor a eșuat.", true);
-        }
-      } catch (error) {
-        stopSubPolling();
-        setSubProgress(error.message, "error");
-      }
-    };
-    state.subPollTimer = setTimeout(tick, 700);
-  };
-
-  const generateSubtitles = async () => {
-    if (!state.project?.plan || state.subBusy) return;
-    let style;
-    try {
-      style = subtitleStyle();
-    } catch (error) {
-      toast(error.message, true);
-      return;
-    }
-    if (!state.fonts) await loadFonts();
-    const chosenFont = (state.fonts?.fonts || []).find((f) => f.family === style.font);
-    const payload = {
-      style,
-      source: $("#subSource").value,
-      model: $("#subModel").value,
-      language: $("#subLanguage").value,
-      vad: $("#subVad").checked,
-      allow_missing_diacritics: Boolean(chosenFont && chosenFont.diacritics === false),
-    };
-    state.subBusy = true;
-    const button = $("#subGenerateBtn");
-    button.disabled = true;
-    setSubProgress("Pornesc transcrierea...", "busy");
-    try {
-      const project = await postJson(
-        `/api/projects/${encodeURIComponent(state.project.id)}/subtitles`,
-        payload
-      );
-      if (state.project && state.project.id === project.id) {
-        state.project.subtitles = project.subtitles;
-        renderSubtitleJobState(project);
-      }
-      startSubPolling();
-    } catch (error) {
-      setSubProgress(error.message, "error");
-      toast(error.message, true);
-      button.disabled = false;
-    } finally {
-      state.subBusy = false;
-    }
-  };
-
-  const applySubtitleState = (project) => {
-    const sub = project?.subtitles;
-    if (!sub) {
-      renderSubtitleJobState(project);
-      return;
-    }
-    const style = sub.style || {};
-    const settings = sub.settings || {};
-    if (settings.source) $("#subSource").value = settings.source;
-    if (settings.model) $("#subModel").value = settings.model;
-    if (settings.language != null) $("#subLanguage").value = settings.language;
-    if (settings.vad != null) $("#subVad").checked = Boolean(settings.vad);
-    if (style.color) setColorPair("#subColor", "#subColorHex", style.color);
-    if (style.highlight) setColorPair("#subHighlight", "#subHighlightHex", style.highlight);
-    if (style.font_size) $("#subSize").value = style.font_size;
-    if (style.position) $("#subPosition").value = style.position;
-    applyPositionSlider("#subPosition", "#subPositionY", "#subPositionYValue", style, "subPositionYDirty");
-    if (style.highlight_mode) $("#subMode").value = style.highlight_mode;
-    $("#subCase").value = style.uppercase ? "upper" : "normal";
-    if (style.max_words) $("#subMaxWords").value = style.max_words;
-    if (style.outline != null) $("#subOutline").value = style.outline;
-    if (style.shadow != null) $("#subShadow").value = style.shadow;
-    const fontName = style.font || state.fonts?.default || "Arial";
-    if (state.fonts) {
-      const entry = (state.fonts.fonts || []).find((f) => f.family === fontName);
-      $("#subShowAll").checked = Boolean(entry && entry.diacritics === false);
-      populateFontSelect($("#subShowAll").checked || !entry ? fontName : "");
-    }
-    syncSubtitlePreview();
-    renderSubtitleJobState(project);
-  };
-
-  const wireColorPair = (colorId, hexId, onChange = syncSubtitlePreview) => {
+  const wireColorPair = (colorId, hexId, onChange = () => {}) => {
     const color = $(colorId);
     const hex = $(hexId);
     color.addEventListener("input", () => {
@@ -2398,10 +2394,11 @@
       return;
     }
     try {
-      const effects = effectsFromForm();
+      const montage = state.workflow === "montage" || isMontagePlan(state.project);
+      const effects = montage ? null : effectsFromForm();
       const started = await postJson(
         `/api/projects/${encodeURIComponent(state.project.id)}/render`,
-        { burn_subtitles: $("#subBurn").checked, effects }
+        { burn_subtitles: false, effects }
       );
       const queued = started?.status === "queued";
       state.project.status = queued ? "queued" : "rendering";
@@ -2410,12 +2407,10 @@
       showRenderProgress(
         queued
           ? `În coadă la randare (poziția ${started.position ?? 1})...`
-          : started?.burn_subtitles && withEffects
-          ? "Se pregătește randarea cu subtitrări + efecte HyperFrames..."
+          : montage
+          ? "Se pregătește randarea montajului (fără muzică, fără subtitrări)..."
           : withEffects
           ? "Se pregătește randarea cu efecte HyperFrames..."
-          : started?.burn_subtitles
-          ? "Se pregătește randarea cu subtitrări arse..."
           : "Se pregătește randarea...",
         queued ? 8 : 12
       );
@@ -2498,26 +2493,45 @@
     $("#renderErrorCard").classList.add("hidden");
     $("#renderResult").classList.remove("hidden");
 
+    const montage = isMontagePlan(project);
     $("#renderTitle").textContent = plan.project?.name || "Randare finalizată";
     const burned = Boolean(result.subtitles);
     $("#renderSubtitle").textContent = report.ok
-      ? `MP4 verificat: tăieturi pe ritm, audio normalizat, durată exactă${burned ? ", subtitrări arse în imagine" : ""}.`
+      ? montage
+        ? `MP4 verificat: montaj din filmarea sursă, ${diag.audio_source === "silent" || plan.audio?.source === "silent" ? "fără pistă audio" : "cu sunetul original"}, durată exactă.`
+        : `MP4 verificat: tăieturi pe ritm, audio normalizat, durată exactă${burned ? ", subtitrări arse în imagine" : ""}.`
       : "MP4 generat, dar verificarea a semnalat problemele de mai jos.";
 
     const video = $("#resultVideo");
     video.src = authUrl(`${project.video_url}?v=${Date.now()}`);
     video.load();
     $("#videoDuration").textContent = fmtDur(timeline.duration);
+    $("#premiereBtn").classList.toggle("hidden", montage);
 
-    const stats = [
-      ["DURATĂ", fmtDur(timeline.duration)],
-      ["VOLUM", measured.loudness_lufs != null ? `${Number(measured.loudness_lufs).toFixed(1)} LUFS` : "—"],
-      ["TĂIETURI PE RITM", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`],
-      ["MĂRIME", fmtBytes(result.size_bytes)],
-      ["RANDARE", `${Number(result.elapsed_seconds || 0).toFixed(1)}s`],
-      ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—"],
-      ["SUBTITRĂRI", burned ? "arse în video" : "fără"],
-    ];
+    const activeFx = result.effects?.active || project.effects?.active || [];
+    const stats = montage
+      ? [
+          ["DURATĂ", fmtDur(timeline.duration)],
+          ["SEGMENTE", String(diag.segments ?? (plan.segments || []).length)],
+          ["STRATEGIE", montageModeText(diag.used_cut_mode || timeline.cut_mode || "highlights")],
+          [
+            "AUDIO",
+            diag.audio_source === "silent" || plan.audio?.source === "silent"
+              ? "fără audio"
+              : "sursa originală",
+          ],
+          ["MĂRIME", fmtBytes(result.size_bytes)],
+          ["RANDARE", `${Number(result.elapsed_seconds || 0).toFixed(1)}s`],
+        ]
+      : [
+          ["DURATĂ", fmtDur(timeline.duration)],
+          ["VOLUM", measured.loudness_lufs != null ? `${Number(measured.loudness_lufs).toFixed(1)} LUFS` : "—"],
+          ["TĂIETURI PE RITM", `${diag.cuts_on_beat ?? 0}/${diag.cuts ?? 0}`],
+          ["EFECTE", activeFx.length ? activeFx.join(", ") : "fără"],
+          ["MĂRIME", fmtBytes(result.size_bytes)],
+          ["RANDARE", `${Number(result.elapsed_seconds || 0).toFixed(1)}s`],
+          ["BPM", diag.bpm ? diag.bpm.toFixed(1) : "—"],
+        ];
     $("#resultStats").innerHTML = stats
       .map(
         ([label, value]) => `
@@ -2560,8 +2574,13 @@
     try {
       const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
       state.project = project;
-      if (state.workflow !== "edit") setWorkflow("edit");
-      if (project.status === "rendering") {
+      const montage = isMontagePlan(project);
+      const targetWorkflow = montage ? "montage" : "edit";
+      if (state.workflow !== targetWorkflow) {
+        state.workflow = targetWorkflow;
+        updateWorkflowChrome();
+      }
+      if (["rendering", "queued"].includes(project.status)) {
         showRenderProgress(project.progress || "Randarea continuă...", 40);
         setStep(3);
         startPolling();
@@ -2597,7 +2616,11 @@
       document.body.appendChild(link);
       link.click();
       link.remove();
-      toast("Raportul planului (Markdown) descărcat: segmente, tăieturi pe ritm, motive și pașii următori.");
+      toast(
+        isMontagePlan(project)
+          ? "Raportul montajului (Markdown) descărcat: segmente, pauze tăiate, motive și pașii următori."
+          : "Raportul planului (Markdown) descărcat: segmente, tăieturi pe ritm, motive și pașii următori."
+      );
     } catch (error) {
       toast(error.message, true);
     }
@@ -2659,10 +2682,10 @@
 
   const resetToSource = () => {
     stopPolling();
-    stopSubPolling();
     state.project = null;
     state.uploadId = null;
     setStatus("");
+    setMontageStatus("");
     setStep(1);
   };
 
@@ -2711,22 +2734,8 @@
     $("#renderBtn").addEventListener("click", renderProject);
     $("#retryRenderBtn").addEventListener("click", renderProject);
     $("#replanBtn").addEventListener("click", replan);
-    $("#subGenerateBtn").addEventListener("click", generateSubtitles);
-    $("#subShowAll").addEventListener("change", () => {
-      populateFontSelect($("#subFont").value);
-    });
-    $("#subFont").addEventListener("change", () => {
-      populateFontSelect($("#subFont").value);
-    });
-    ["#subSize", "#subCase"].forEach((selector) => {
-      $(selector).addEventListener("input", syncSubtitlePreview);
-      $(selector).addEventListener("change", syncSubtitlePreview);
-    });
-    $("#subBurn").addEventListener("change", updateRenderButton);
+    $("#montageReplanBtn").addEventListener("click", montageReplan);
     $("#fxEnabled")?.addEventListener("change", updateRenderButton);
-    wireColorPair("#subColor", "#subColorHex");
-    wireColorPair("#subHighlight", "#subHighlightHex");
-    bindPositionSlider("#subPosition", "#subPositionY", "#subPositionYValue", "subPositionYDirty");
     bindPositionSlider("#finalPosition", "#finalPositionY", "#finalPositionYValue", "finalPositionYDirty");
     $("#backToSourceBtn").addEventListener("click", resetToSource);
     $("#backToPlanBtn").addEventListener("click", () => {
@@ -2812,23 +2821,33 @@
       if (button.dataset.kind === "final") openFinalProject(button.dataset.project);
       else openProject(button.dataset.project);
     });
-    $$("#editSteps .step-link").forEach((link) => {
-      link.addEventListener("click", () => {
-        if (link.classList.contains("is-disabled")) return;
-        const step = Number(link.dataset.step);
-        if (step === 1) setStep(1);
-        if (step === 2 && state.project?.plan) showProject(state.project);
-        if (step === 3) {
-          if (state.project?.result?.output) showResult(state.project);
-          else if (["rendering", "queued"].includes(state.project?.status)) startPolling();
-          setStep(3);
-        }
+    ["#editSteps", "#montageSteps"].forEach((root) => {
+      $$(`${root} .step-link`).forEach((link) => {
+        link.addEventListener("click", () => {
+          if (link.classList.contains("is-disabled")) return;
+          const step = Number(link.dataset.step);
+          if (step === 1) setStep(1);
+          if (step === 2 && state.project?.plan) showProject(state.project);
+          if (step === 3) {
+            if (state.project?.result?.output) showResult(state.project);
+            else if (["rendering", "queued"].includes(state.project?.status)) startPolling();
+            setStep(3);
+          }
+        });
       });
     });
 
-    /* Final-video workflow (no timeline) */
+    /* Workflow menu */
     $("#modeEdit").addEventListener("click", () => setWorkflow("edit"));
+    $("#modeMontage").addEventListener("click", () => setWorkflow("montage"));
     $("#modeFinal").addEventListener("click", () => setWorkflow("final"));
+
+    /* Montaj workflow (one long recording, no music) */
+    $("#montageTabLocal").addEventListener("click", () => setMontageSource("local"));
+    $("#montageTabUpload").addEventListener("click", () => setMontageSource("upload"));
+    $("#montageVideoPath").addEventListener("input", validateMontageForm);
+    wireDropzone($("#montageDrop"), setMontageFile);
+    $("#montageCreateBtn").addEventListener("click", createMontageProject);
     $("#finalTabLocal").addEventListener("click", () => finalSetSource("local"));
     $("#finalTabUpload").addEventListener("click", () => finalSetSource("upload"));
     $("#finalVideoPath").addEventListener("input", validateFinalForm);
@@ -2943,7 +2962,7 @@
 
     ["input", "change"].forEach((type) => {
       document.addEventListener(type, (event) => {
-        if (event.target.closest?.("#panelSource, #finalCard1, #finalCard2, #finalCard3")) {
+        if (event.target.closest?.(FORM_SCOPES.join(", "))) {
           saveFormState();
         }
       });
@@ -2952,6 +2971,7 @@
     document.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         if (!$("#panelSource").classList.contains("hidden")) createProject();
+        else if (!$("#panelMontage").classList.contains("hidden")) createMontageProject();
         else if (!$("#panelPlan").classList.contains("hidden")) renderProject();
         else if (
           !$("#panelFinal").classList.contains("hidden") &&
@@ -2971,6 +2991,7 @@
     state.api = saved !== null ? saved : sameOrigin ? "" : "http://127.0.0.1:8765";
     if (!sameOrigin) $("#apiInput").value = state.api;
     setMode("local");
+    setMontageSource("local");
     finalSetSource("local");
     refreshFinalUI(null);
     updateFinalTextMeta();
@@ -2983,14 +3004,13 @@
     // Selects filled by the server (format, fonts) only exist now: apply again.
     restoreFormState();
     if (state.fonts) {
-      populateFontSelect($("#subFont").value);
       populateFinalFontSelect($("#finalFont").value);
     }
     // Restored values are set programmatically (no input event): re-check the
     // forms so the buttons enable without retyping anything.
     validateForm();
+    validateMontageForm();
     validateFinalForm();
-    syncSubtitlePreview();
     syncFinalStylePreview();
   };
 

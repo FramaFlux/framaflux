@@ -73,11 +73,138 @@ def _spacing_text(diag: dict[str, Any]) -> str:
     )
 
 
+def _build_montage_report(
+    plan: dict[str, Any], *, plan_path: str | Path | None = None
+) -> str:
+    """Markdown report for a Montaj plan (one long recording, no music)."""
+    project = plan["project"]
+    timeline = plan["timeline"]
+    audio = plan.get("audio") or {}
+    clips = plan["clips"]
+    diag = plan["diagnostics"]
+    segments = plan["segments"]
+
+    name = str(project.get("name") or "Montaj")
+    slug = str(project.get("slug") or slugify(name))
+    width = project.get("width", 0)
+    height = project.get("height", 0)
+    fps = project.get("fps", 0)
+    duration = float(timeline.get("duration", 0.0))
+    target = float(timeline.get("target_duration", 0.0))
+    tolerance = float(timeline.get("duration_tolerance", 2.0))
+    total_frames = int(timeline.get("total_frames") or timeline.get("end_frame") or 0)
+    segment_count = len(segments)
+    cuts = int(diag.get("cuts", max(segment_count - 1, 0)))
+    used_mode = str(diag.get("used_cut_mode") or timeline.get("cut_mode") or "highlights")
+    mode_text = {
+        "pauses": "tăierea pauzelor (păstrez intervalele vorbite)",
+        "highlights": "momentele cele mai interesante (mișcare, claritate, culoare)",
+    }.get(used_mode, used_mode)
+    source_name = str((clips.get("order") or [""])[0] or "—")
+    audio_text = (
+        "sunetul original al filmării, tăiat pe segmente"
+        if str(audio.get("source") or "source") == "source"
+        else "fără pistă audio (liniște)"
+    )
+    original_duration = float(diag.get("original_duration") or timeline.get("source_duration") or 0.0)
+    silence_seconds = float(diag.get("silence_seconds") or 0.0)
+    warnings = [str(w) for w in (diag.get("warnings") or [])]
+    interest = diag.get("average_interest")
+    plan_file = str(plan_path) if plan_path else f"output/{slug}_plan.json"
+
+    lines: list[str] = []
+    add = lines.append
+    add(f"# FramaFlux — Raport de montaj: {name}")
+    add("")
+    add(TAGLINE)
+    add("")
+    add(
+        f"Raport generat din planul JSON {_code(plan_file)} — același plan folosit la "
+        "randare și verificare. Filmarea originală rămâne neatinsă."
+    )
+    add("")
+    add("## Pe scurt")
+    add("")
+    add("| Ce | Valoare |")
+    add("|---|---|")
+    add(f"| Proiect | {_cell(name)} {_code(slug)} |")
+    add(f"| Format | {width}×{height} · {fps} fps · {_cell(project.get('aspect') or '—')} |")
+    add(
+        f"| Durată | {_ro(duration)} s ({total_frames} cadre) · țintă ≤ "
+        f"{_ro(target, 0)} s (+{_ro(tolerance, 0)} s toleranță) |"
+    )
+    add(f"| Filmare sursă | {_cell(source_name)} · {_ro(original_duration, 1)} s |")
+    add(f"| Strategie | {_cell(mode_text)} |")
+    add(f"| Audio | {_cell(audio_text)} |")
+    add(
+        f"| Segmente | {segment_count} · {cuts} tăieturi · "
+        f"{_ro(silence_seconds, 1)} s de pauză în filmarea originală |"
+    )
+    if interest is not None:
+        add(f"| Interes mediu al cadrelor | {_ro(float(interest) * 100, 0)}% |")
+    add("")
+    add(f"## Cele {cuts} de tăieturi și cele {segment_count} de segmente")
+    add("")
+    add(
+        "Fiecare rând este o bucată păstrată din filmare: `In → Out` este porțiunea "
+        "din original, `Timeline` este locul ei în montajul final, iar `Motiv` spune "
+        "de ce a fost păstrată."
+    )
+    add("")
+    add(
+        "| # | In → Out (s) | Durată (s) | Timeline (s) | Cadre | Motiv tăietură | Interes cadru |"
+    )
+    add("|---:|---:|---:|---|---:|---|---:|")
+    for seg in segments:
+        salience_cell = seg.get("source_interest")
+        interest_text = (
+            f"{_ro(float(salience_cell) * 100, 0)}%" if salience_cell is not None else "—"
+        )
+        add(
+            f"| {int(seg.get('index', 0))} | {_ro(seg.get('source_in', 0.0))} → "
+            f"{_ro(seg.get('source_out', 0.0))} | {_ro(seg.get('duration', 0.0))} | "
+            f"{_ro(seg.get('timeline_start', 0.0))} → {_ro(seg.get('timeline_end', 0.0))} | "
+            f"{int(seg.get('frames', 0))} | {_cell(seg.get('cut_reason') or 'segment')} | "
+            f"{interest_text} |"
+        )
+    add("")
+    add("## Avertismente")
+    add("")
+    if warnings:
+        for warning in warnings:
+            add(f"- ⚠ {_cell(warning)}")
+    else:
+        add("Niciun avertisment — montajul respectă ținta de durată și structura segmentelor.")
+    add("")
+    add("## Pași următori")
+    add("")
+    add(
+        "1. **Aprobă sau ajustează** — planul JSON este sursa de adevăr. Poți randa "
+        "direct ce este mai jos sau regenera planul cu altă strategie/durată din Studio."
+    )
+    add("2. **Randare + verificare automată:**")
+    add("")
+    add("   ```powershell")
+    add(f'   framaflux render "{plan_file}"')
+    add("   ```")
+    add("")
+    add(
+        "Montajul nu folosește piesă audio, subtitrări, efecte HyperFrames sau export "
+        "Premiere. Pentru subtitrări, încarcă videoul randat în fluxul **Adaugă Subtitrare**."
+    )
+    add("")
+    add("Filmarea originală nu este modificată; randarea scrie doar în `output/`.")
+    add("")
+    return "\n".join(lines)
+
+
 def build_plan_report(
     plan: dict[str, Any], *, plan_path: str | Path | None = None
 ) -> str:
     """Render the plan as a Markdown report (Romanian, with diacritics)."""
     validate_plan(plan)
+    if plan.get("mode") == "montage" or (plan.get("timeline") or {}).get("mode") == "montage":
+        return _build_montage_report(plan, plan_path=plan_path)
     project = plan["project"]
     timeline = plan["timeline"]
     audio = plan.get("audio") or {}

@@ -894,6 +894,34 @@ def print_plan(plan: dict[str, Any], plan_path: str | None = None) -> None:
     brand.emit("  " + brand.bright(title))
     line = "-" * 108
     brand.emit("  " + brand.deep(line))
+    if plan.get("mode") == "montage" or timeline.get("mode") == "montage":
+        header = (
+            f"  {'#':>3}  {'In -> Out':>15} {'Dur':>6} {'Start':>7}  "
+            f"{'Cadre':>6}  {'Motiv tăietură':<22}"
+        )
+        brand.emit(brand.muted(header))
+        for seg in plan["segments"]:
+            in_out = f"{seg['source_in']:.2f}->{seg['source_out']:.2f}"
+            reason = str(seg.get("cut_reason") or "segment")
+            brand.emit(
+                f"  {seg['index']:>3}  {in_out:>15} {seg['duration']:>5.2f}s "
+                f"{seg['timeline_start']:>7.2f}  {seg['frames']:>6}  "
+                f"{brand.muted(f'{reason:<22}')}"
+            )
+        brand.emit("  " + brand.deep(line))
+        summary = (
+            f"{timeline['duration']:.2f}s · {project['width']}x{project['height']} · "
+            f"{project['fps']} fps · {diag['segments']} segmente · {diag['cuts']} tăieturi · "
+            f"strategie {diag.get('used_cut_mode') or timeline.get('cut_mode')} · "
+            f"audio {diag.get('audio_source', 'source')}"
+        )
+        brand.emit("  " + brand.cream(summary))
+        if plan_path:
+            brand.emit("  " + brand.muted("Plan JSON: ") + brand.gold(str(plan_path)))
+        for warning in diag.get("warnings", []):
+            brand.emit("  " + brand.warn("! " + warning))
+        brand.emit()
+        return
     header = (
         f"  {'#':>3}  {'Clip':<28} {'In -> Out':>15} {'Dur':>6} "
         f"{'Start':>7}  {'Bătaie':>7}  {'':<2} {'Motiv tăietură':<20}"

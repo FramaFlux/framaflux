@@ -59,6 +59,7 @@ from ..final import (
     suggest_output_label,
 )
 from ..fonts import DEFAULT_FONT, list_fonts
+from ..montage import build_montage_plan
 from ..plan import build_plan, slugify
 from ..premiere import build_fcp7_xml, build_final_fcp7_xml, probe_clip_audio
 from ..render import (
@@ -342,6 +343,36 @@ class ReplanRequest(BaseModel):
     settings: PlanSettings
 
 
+class MontageSettings(BaseModel):
+    """Settings for the Montaj workflow (one long recording, no music)."""
+
+    name: str | None = Field(default=None, max_length=80)
+    mode: Literal["auto", "pauses", "highlights"] = "auto"
+    target_duration: float = Field(default=60.0, gt=1, le=600)
+    segment_length: float = Field(default=4.0, gt=0.5, le=60)
+    min_silence: float = Field(default=0.35, ge=0.05, le=10)
+    silence_db: float = Field(default=-35.0, ge=-60, le=-5)
+    width: int = Field(default=1080, ge=160, le=7680)
+    height: int = Field(default=1920, ge=160, le=4320)
+    fps: int = Field(default=30, ge=12, le=120)
+    fade_out: float = Field(default=1.5, ge=0, le=10)
+    loudness_lufs: float = Field(default=-14.0, ge=-40, le=-5)
+
+
+class LocalMontageRequest(BaseModel):
+    video: str
+    settings: MontageSettings = Field(default_factory=MontageSettings)
+
+
+class UploadMontageRequest(BaseModel):
+    upload_id: str
+    settings: MontageSettings = Field(default_factory=MontageSettings)
+
+
+class ReplanMontageRequest(BaseModel):
+    settings: MontageSettings
+
+
 class SubtitleRequest(BaseModel):
     """Subtitle style and transcription choices sent from the Studio."""
 
@@ -446,8 +477,10 @@ class ProjectStore:
         self.root = root
         self.projects = root / "projects"
         self.uploads = root / "uploads"
+        self.montage_uploads = root / "montage_uploads"
         self.projects.mkdir(parents=True, exist_ok=True)
         self.uploads.mkdir(parents=True, exist_ok=True)
+        self.montage_uploads.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
     def project_dir(self, project_id: str) -> Path:
@@ -491,6 +524,11 @@ class ProjectStore:
                     "created_at": project.get("created_at"),
                     "duration": timeline.get("duration"),
                     "bpm": (plan.get("diagnostics") or {}).get("bpm"),
+                    "workflow": (
+                        "montage"
+                        if plan.get("mode") == "montage" or timeline.get("mode") == "montage"
+                        else "edit"
+                    ),
                     "has_video": bool((project.get("result") or {}).get("output")),
                     "pinned": bool(project.get("pinned")),
                 }
@@ -737,20 +775,78 @@ def _build_plan_for_project(
     return project
 
 
+def _is_montage_plan(plan: dict[str, Any] | None) -> bool:
+    if not isinstance(plan, dict):
+        return False
+    return plan.get("mode") == "montage" or (plan.get("timeline") or {}).get("mode") == "montage"
+
+
+def _montage_settings_payload(settings: MontageSettings) -> dict[str, Any]:
+    if settings.width % 2 or settings.height % 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Lățimea și înălțimea trebuie să fie numere pare pentru H.264.",
+        )
+    return settings.model_dump()
+
+
+def _build_montage_plan_for_project(
+    project: dict[str, Any],
+    video: Path,
+    settings: MontageSettings,
+) -> dict[str, Any]:
+    payload = _montage_settings_payload(settings)
+    if not video.is_file():
+        raise FramaFluxError(f"Filmarea nu există: {video}")
+    if video.suffix.casefold() not in VIDEO_EXTENSIONS:
+        raise FramaFluxError(f"Fișierul {video.name} nu este un format video acceptat.")
+    info = probe_clip(video)
+    plan = build_montage_plan(
+        video,
+        info=info,
+        name=payload["name"],
+        mode=payload["mode"],
+        target_duration=payload["target_duration"],
+        segment_length=payload["segment_length"],
+        min_silence=payload["min_silence"],
+        silence_db=payload["silence_db"],
+        width=payload["width"],
+        height=payload["height"],
+        fps=payload["fps"],
+        fade_out=payload["fade_out"],
+        loudness_lufs=payload["loudness_lufs"],
+    )
+    project["workflow"] = "montage"
+    project["scan"] = {"folder": str(video.parent), "count": 1, "clips": [info]}
+    project["beats"] = None
+    project["plan"] = plan
+    project["style_model"] = None
+    project["settings"] = payload
+    project["status"] = STATUS_READY
+    project["progress"] = None
+    project["error"] = None
+    project["result"] = None
+    return project
+
+
 def _public_project(project: dict[str, Any]) -> dict[str, Any]:
     """Add browser-facing URLs without exposing internal paths as the API contract."""
     view = dict(project)
     project_id = project["id"]
     result = project.get("result") or {}
+    plan = project.get("plan")
+    montage = _is_montage_plan(plan)
+    view["workflow"] = "montage" if montage else "edit"
     if result.get("output"):
         view["video_url"] = f"/api/projects/{project_id}/video"
         view["download_url"] = f"/api/projects/{project_id}/download"
     if result.get("report"):
         view["verify_url"] = f"/api/projects/{project_id}/verify"
-    if project.get("plan"):
+    if plan:
         view["plan_url"] = f"/api/projects/{project_id}/plan"
         view["report_url"] = f"/api/projects/{project_id}/report.md"
-        view["premiere_url"] = f"/api/projects/{project_id}/premiere.xml"
+        if not montage:
+            view["premiere_url"] = f"/api/projects/{project_id}/premiere.xml"
     subtitles = project.get("subtitles")
     if isinstance(subtitles, dict) and subtitles.get("status") == "done":
         view["subtitles"] = {
@@ -1509,9 +1605,155 @@ def create_app(
         store.write(project)
         return _public_project(project)
 
+    @app.post("/api/montage/uploads")
+    async def upload_montage_video(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+        upload_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        upload_dir = store.montage_uploads / upload_id
+        video_dir = upload_dir / "video"
+        video_dir.mkdir(parents=True, exist_ok=True)
+        limit = MAX_UPLOAD_MB * 1024 * 1024
+        total = 0
+        try:
+            original = _safe_filename(file.filename)
+            if Path(original).suffix.casefold() not in VIDEO_EXTENSIONS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Fișierul {original} nu este un format video acceptat.",
+                )
+            target = _unique_path(video_dir, original)
+            with target.open("wb") as out:
+                while chunk := await file.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > limit:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Uploadul depășește limita de {MAX_UPLOAD_MB} MB.",
+                        )
+                    out.write(chunk)
+            await file.close()
+            meta = {
+                "upload_id": upload_id,
+                "created_at": _now(),
+                "video": {"name": target.name, "size": total},
+                "video_path": str(target),
+                "total_bytes": total,
+            }
+            write_json(upload_dir / "meta.json", meta)
+            return {
+                "upload_id": upload_id,
+                "filename": target.name,
+                "total_bytes": total,
+            }
+        except Exception:
+            shutil.rmtree(upload_dir, ignore_errors=True)
+            raise
+
+    def _montage_upload_meta(upload_id: str) -> dict[str, Any]:
+        if not UPLOAD_ID_RE.fullmatch(upload_id):
+            raise HTTPException(status_code=404, detail="Uploadul nu există.")
+        path = store.montage_uploads / upload_id / "meta.json"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Uploadul nu există.")
+        try:
+            meta = json.loads(_read_text(path))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail=f"Upload corupt: {exc}") from exc
+        if not isinstance(meta, dict):
+            raise HTTPException(status_code=500, detail="Upload corupt.")
+        return meta
+
+    @app.post("/api/projects/montage/local")
+    def create_local_montage(payload: LocalMontageRequest) -> dict[str, Any]:
+        if studio_mode != "local":
+            raise HTTPException(
+                status_code=403,
+                detail="Modul cloud nu permite accesul la fișiere locale; încarcă filmarea.",
+            )
+        video = _clean_path(payload.video)
+        if not video.is_file():
+            raise HTTPException(status_code=400, detail=f"Filmarea nu există: {video}")
+        if video.suffix.casefold() not in VIDEO_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Fișierul {video.name} nu este un format video acceptat.",
+            )
+        source = {
+            "mode": "local",
+            "workflow": "montage",
+            "video": str(video),
+        }
+        project = store.create(source, payload.settings)
+        try:
+            project = _build_montage_plan_for_project(project, video, payload.settings)
+        except FramaFluxError as exc:
+            project["status"] = STATUS_ERROR
+            project["error"] = str(exc)
+            store.write(project)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        store.write(project)
+        return _public_project(project)
+
+    @app.post("/api/projects/montage/upload")
+    def create_upload_montage(payload: UploadMontageRequest) -> dict[str, Any]:
+        meta = _montage_upload_meta(payload.upload_id)
+        video = Path(str(meta.get("video_path") or ""))
+        if not video.is_file():
+            raise HTTPException(status_code=404, detail="Filmarea încărcată nu există.")
+        source = {
+            "mode": "upload",
+            "workflow": "montage",
+            "upload_id": payload.upload_id,
+            "video": str(video),
+        }
+        project = store.create(source, payload.settings)
+        try:
+            project = _build_montage_plan_for_project(project, video, payload.settings)
+        except FramaFluxError as exc:
+            project["status"] = STATUS_ERROR
+            project["error"] = str(exc)
+            store.write(project)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        store.write(project)
+        return _public_project(project)
+
+    @app.post("/api/projects/{project_id}/montage/replan")
+    def montage_replan(project_id: str, payload: ReplanMontageRequest) -> dict[str, Any]:
+        project = store.read(project_id)
+        if not _is_montage_plan(project.get("plan")):
+            raise HTTPException(status_code=409, detail="Proiectul nu este un montaj.")
+        if project.get("status") in BUSY_STATUSES:
+            raise HTTPException(status_code=409, detail="Randarea este în curs.")
+        source = project.get("source") or {}
+        video = Path(str(source.get("video") or ""))
+        if not video.is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Filmarea sursă nu mai este disponibilă; creează un proiect nou.",
+            )
+        try:
+            project = _build_montage_plan_for_project(project, video, payload.settings)
+        except FramaFluxError as exc:
+            project["status"] = STATUS_ERROR
+            project["error"] = str(exc)
+            store.write(project)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        project["subtitles"] = None
+        project["effects"] = None
+        for name in ("output.mp4", "verify.json"):
+            stale = store.project_dir(project_id) / name
+            if stale.exists():
+                stale.unlink()
+        store.write(project)
+        return _public_project(project)
+
     @app.post("/api/projects/{project_id}/replan")
     def replan(project_id: str, payload: ReplanRequest) -> dict[str, Any]:
         project = store.read(project_id)
+        if _is_montage_plan(project.get("plan")):
+            raise HTTPException(
+                status_code=409,
+                detail="Proiectul este un montaj; folosește setările de montaj pentru regenerare.",
+            )
         if project.get("status") in BUSY_STATUSES:
             raise HTTPException(status_code=409, detail="Randarea este în curs.")
         current_subtitles = project.get("subtitles") or {}
@@ -1640,6 +1882,14 @@ def create_app(
         project = store.read(project_id)
         if not project.get("plan"):
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        if _is_montage_plan(project.get("plan")):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Montajul nu are subtitrări. Randă montajul, apoi încarcă videoul "
+                    "în fluxul Adaugă Subtitrare."
+                ),
+            )
         if project.get("status") in BUSY_STATUSES:
             raise HTTPException(
                 status_code=409,
@@ -1711,6 +1961,11 @@ def create_app(
         plan = project.get("plan")
         if not plan:
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        if _is_montage_plan(plan):
+            raise HTTPException(
+                status_code=409,
+                detail="Montajul nu are strat de subtitrare. Folosește fluxul Adaugă Subtitrare.",
+            )
         subs = project.get("subtitles") or {}
         if subs.get("status") != "done":
             raise HTTPException(
@@ -1861,13 +2116,14 @@ def create_app(
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
         if project.get("status") in BUSY_STATUSES:
             raise HTTPException(status_code=409, detail="Randarea este deja în curs.")
+        montage = _is_montage_plan(project.get("plan"))
         subs = project.get("subtitles") or {}
-        if subs.get("status") == "running":
+        if not montage and subs.get("status") == "running":
             raise HTTPException(
                 status_code=409,
                 detail="Subtitrările se generează încă. Așteaptă finalizarea înainte de randare.",
             )
-        burn = True if payload is None else payload.burn_subtitles
+        burn = (not montage) and (True if payload is None else payload.burn_subtitles)
         subtitle_file: Path | None = None
         if burn and subs.get("status") == "done" and (subs.get("stats") or {}).get("cues"):
             candidate = store.project_dir(project_id) / "subtitles.ass"
@@ -1879,6 +2135,14 @@ def create_app(
                 normalized_effects = normalize_effects(payload.effects)
             except FramaFluxError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if montage and normalized_effects["enabled"] and active_effects(normalized_effects):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "Montajul nu suportă efecte HyperFrames. "
+                        "Folosește Slideshow pentru efecte sau Adaugă Subtitrare pentru subtitrări."
+                    ),
+                )
             if normalized_effects["enabled"]:
                 if not active_effects(normalized_effects):
                     raise HTTPException(
@@ -2013,6 +2277,14 @@ def create_app(
         plan = project.get("plan")
         if not plan:
             raise HTTPException(status_code=409, detail="Planul nu este încă generat.")
+        if _is_montage_plan(plan):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Montajul nu suportă efecte HyperFrames. "
+                    "Folosește Slideshow pentru efecte."
+                ),
+            )
         if project.get("status") in BUSY_STATUSES:
             raise HTTPException(
                 status_code=409,

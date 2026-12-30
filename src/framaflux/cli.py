@@ -39,7 +39,8 @@ from .final import (
     suggest_output_label,
 )
 from .fonts import DEFAULT_FONT, list_fonts
-from .plan import build_plan, print_plan, validate_plan
+from .montage import MONTAGE_MODES, build_montage_plan
+from .plan import build_plan, print_plan, slugify, validate_plan
 from .premiere import export_premiere
 from .render import (
     default_final_output_path,
@@ -330,6 +331,57 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_plan = _sub(commands, "plan", "Construiește planul de montaj (EDL JSON) pe ritm.")
     _add_plan_arguments(p_plan)
+
+    p_montage = _sub(
+        commands,
+        "montage",
+        "Montaj dintr-o singură filmare lungă: taie pauzele sau alege momentele bune (fără muzică).",
+    )
+    p_montage.add_argument("video", help="Filmarea lungă (MP4, MOV, MKV...).")
+    p_montage.add_argument("--name", help="Numele proiectului (implicit numele fișierului).")
+    p_montage.add_argument(
+        "--mode",
+        choices=MONTAGE_MODES,
+        default="auto",
+        help="Strategia: auto (implicit), pauses (taie pauzele) sau highlights (momente bune).",
+    )
+    p_montage.add_argument(
+        "--duration", type=float, default=60.0, help="Durata țintă în secunde (implicit 60)."
+    )
+    p_montage.add_argument(
+        "--segment",
+        type=float,
+        default=4.0,
+        help="Durata unei ferestre pentru modul highlights (implicit 4s).",
+    )
+    p_montage.add_argument(
+        "--min-silence",
+        dest="min_silence",
+        type=float,
+        default=0.35,
+        help="Pauza minimă detectată, în secunde (implicit 0.35).",
+    )
+    p_montage.add_argument(
+        "--silence-db",
+        dest="silence_db",
+        type=float,
+        default=-35.0,
+        help="Pragul de liniște în dB (implicit -35).",
+    )
+    p_montage.add_argument(
+        "--format",
+        choices=("9x16-1080", "16x9-1080", "16x9-720"),
+        default="9x16-1080",
+        help="Formatul de ieșire (implicit 9:16 vertical 1080x1920).",
+    )
+    p_montage.add_argument("--fps", type=int, default=30, help="Cadre pe secundă (implicit 30).")
+    p_montage.add_argument("--fade-out", dest="fade_out", type=float, default=1.5)
+    p_montage.add_argument("--lufs", dest="loudness_lufs", type=float, default=-14.0)
+    p_montage.add_argument("--render", action="store_true", help="Randează imediat după plan.")
+    p_montage.add_argument("-o", "--out", help="Fișierul MP4 de ieșire (cu --render).")
+    p_montage.add_argument("--plan-out", help="Fișierul JSON al planului (implicit output/<nume>_plan.json).")
+    p_montage.add_argument("--no-report", action="store_true", help="Nu genera raportul Markdown.")
+    p_montage.add_argument("--no-verify", action="store_true", help="Nu rula verificarea după randare.")
 
     p_auto = _sub(
         commands,
@@ -1025,6 +1077,46 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     )
     brand.emit()
     return 0
+
+
+def _cmd_montage(args: argparse.Namespace) -> int:
+    brand.emit(brand.banner())
+    formats = {
+        "9x16-1080": (1080, 1920),
+        "16x9-1080": (1920, 1080),
+        "16x9-720": (1280, 720),
+    }
+    width, height = formats[args.format]
+    plan = build_montage_plan(
+        args.video,
+        name=args.name,
+        mode=args.mode,
+        target_duration=args.duration,
+        segment_length=args.segment,
+        min_silence=args.min_silence,
+        silence_db=args.silence_db,
+        width=width,
+        height=height,
+        fps=args.fps,
+        fade_out=args.fade_out,
+        loudness_lufs=args.loudness_lufs,
+    )
+    slug = slugify(plan["project"]["name"]) or "montaj"
+    plan_path = Path(args.plan_out) if args.plan_out else Path("output") / f"{slug}_plan.json"
+    write_json(plan_path, plan)
+    print_plan(plan, str(plan_path))
+    if not args.no_report:
+        report_path = export_report(plan, None, plan_path=plan_path)
+        brand.emit("  " + brand.muted("Raport plan: ") + brand.gold(str(report_path)))
+    if not args.render:
+        brand.emit(
+            "  "
+            + brand.muted("Următorul pas: ")
+            + brand.gold(f'framaflux render "{plan_path}"')
+        )
+        brand.emit()
+        return 0
+    return _render_and_verify(plan, args.out, None, None, args.no_verify)
 
 
 def _cmd_style(args: argparse.Namespace) -> int:
@@ -1829,6 +1921,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "plan":
             return _cmd_plan(args)
+
+        if args.command == "montage":
+            return _cmd_montage(args)
 
         if args.command == "auto":
             return _cmd_auto(args)

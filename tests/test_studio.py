@@ -1211,3 +1211,281 @@ def test_projects_can_be_pinned_to_the_top(client: TestClient, tmp_path: Path) -
     assert released.json()["pinned"] is False
     assert all(p["pinned"] is False for p in client.get("/api/projects").json()["projects"])
     assert client.put("/api/projects/missing/pin", json={"pinned": True}).status_code == 404
+
+
+MONTAGE_SETTINGS = {
+    "name": "Montaj Studio",
+    "mode": "auto",
+    "target_duration": 20,
+    "segment_length": 4,
+    "min_silence": 0.35,
+    "silence_db": -35,
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "fade_out": 1.5,
+    "loudness_lufs": -14,
+}
+
+
+def _fake_montage_probe(video: str | Path) -> dict:
+    path = Path(video)
+    return {
+        "file": path.name,
+        "path": str(path),
+        "duration": 90.0,
+        "width": 1280,
+        "height": 720,
+        "fps": 30.0,
+        "rotation": 0,
+        "video_codec": "h264",
+        "pix_fmt": "yuv420p",
+        "has_audio": False,
+        "audio_codec": "",
+    }
+
+
+def test_montage_project_lifecycle_and_workflow_guards(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(studio_server, "probe_clip", _fake_montage_probe)
+    video = tmp_path / "filmare lunga.mp4"
+    video.write_bytes(b"x")
+
+    created = client.post(
+        "/api/projects/montage/local",
+        json={"video": str(video), "settings": MONTAGE_SETTINGS},
+    )
+    assert created.status_code == 200, created.text
+    project = created.json()
+    project_id = project["id"]
+    assert project["workflow"] == "montage"
+    assert "premiere_url" not in project
+    assert project["plan_url"] == f"/api/projects/{project_id}/plan"
+    assert project["report_url"] == f"/api/projects/{project_id}/report.md"
+    assert project["status"] == "ready"
+    plan = project["plan"]
+    assert plan["mode"] == "montage"
+    assert plan["timeline"]["mode"] == "montage"
+    assert plan["audio"]["source"] == "silent"
+    assert plan["audio"]["beats"] == []
+    assert plan["audio"]["bpm"] is None
+    assert plan["effects"] is None
+    assert plan["style"] is None
+    assert plan["diagnostics"]["used_cut_mode"] == "highlights"
+    assert project["settings"]["target_duration"] == 20
+    assert project["settings"]["width"] == 1280
+    assert project["scan"]["count"] == 1
+
+    listed = client.get("/api/projects").json()["projects"]
+    assert listed[0]["id"] == project_id
+    assert listed[0]["workflow"] == "montage"
+    assert client.get(f"/api/projects/{project_id}").json()["workflow"] == "montage"
+
+    report = client.get(project["report_url"])
+    assert report.status_code == 200
+    assert report.text.startswith("# FramaFlux — Raport de montaj: Montaj Studio")
+    assert "Adaugă Subtitrare" in report.text
+
+    # Montaj explicitly refuses subtitles, effects, Premiere and Slideshow replanning.
+    replan = client.post(
+        f"/api/projects/{project_id}/replan", json={"settings": SETTINGS}
+    )
+    assert replan.status_code == 409
+    assert "montaj" in replan.json()["detail"].lower()
+    subtitles = client.post(f"/api/projects/{project_id}/subtitles", json={})
+    assert subtitles.status_code == 409
+    assert "Adaugă Subtitrare" in subtitles.json()["detail"]
+    effects = client.post(f"/api/projects/{project_id}/effects", json={})
+    assert effects.status_code == 409
+    assert "efecte" in effects.json()["detail"]
+    premiere = client.get(f"/api/projects/{project_id}/premiere.xml")
+    assert premiere.status_code == 422
+    assert "Slideshow" in premiere.json()["detail"]
+    assert client.get(f"/api/projects/{project_id}/premiere-overlay.xml").status_code == 409
+    assert client.get(f"/api/projects/{project_id}/overlay.mov").status_code == 409
+
+    active_effect = {"enabled": True, "flash": True, "zoom": False, "title": False}
+    rejected = client.post(
+        f"/api/projects/{project_id}/render",
+        json={"burn_subtitles": False, "effects": active_effect},
+    )
+    assert rejected.status_code == 422
+    assert "Montajul nu suportă efecte" in rejected.json()["detail"]
+
+    # Rendering a montage ignores burn_subtitles and never burns subtitles.
+    started = client.post(
+        f"/api/projects/{project_id}/render", json={"burn_subtitles": True}
+    )
+    assert started.status_code == 200, started.text
+    done = _wait_project(
+        client, project_id, done_when=lambda p: p["status"] in ("done", "error")
+    )
+    assert done["status"] == "done", done
+    assert done["result"]["subtitles"] is None
+    assert done["result"]["report"]["ok"] is True
+
+    replanned = client.post(
+        f"/api/projects/{project_id}/montage/replan",
+        json={"settings": {**MONTAGE_SETTINGS, "target_duration": 10, "mode": "pauses"}},
+    )
+    assert replanned.status_code == 200, replanned.text
+    updated = replanned.json()
+    assert updated["plan"]["mode"] == "montage"
+    assert updated["plan"]["diagnostics"]["used_cut_mode"] == "highlights"
+    assert any("pistă audio" in w for w in updated["plan"]["diagnostics"]["warnings"])
+    assert updated["plan"]["timeline"]["duration"] <= 10.0 + 1e-6
+    assert updated["result"] is None
+    assert not (client.app.state.store.project_dir(project_id) / "output.mp4").exists()
+
+    # The Slideshow replan endpoint still rejects montage projects.
+    assert (
+        client.post(
+            f"/api/projects/{project_id}/replan", json={"settings": SETTINGS}
+        ).status_code
+        == 409
+    )
+
+
+def test_montage_upload_and_validation(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(studio_server, "probe_clip", _fake_montage_probe)
+
+    bad = client.post(
+        "/api/montage/uploads",
+        files=[("file", ("notes.txt", b"hello", "text/plain"))],
+    )
+    assert bad.status_code == 400
+    assert "notes.txt" in bad.json()["detail"]
+
+    uploaded = client.post(
+        "/api/montage/uploads",
+        files=[("file", ("filmare.mp4", b"video-bytes", "video/mp4"))],
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    upload_id = uploaded.json()["upload_id"]
+    assert uploaded.json()["filename"] == "filmare.mp4"
+
+    odd = client.post(
+        "/api/projects/montage/upload",
+        json={
+            "upload_id": upload_id,
+            "settings": {**MONTAGE_SETTINGS, "width": 1281},
+        },
+    )
+    assert odd.status_code == 422
+    assert "pare" in odd.json()["detail"]
+
+    created = client.post(
+        "/api/projects/montage/upload",
+        json={"upload_id": upload_id, "settings": MONTAGE_SETTINGS},
+    )
+    assert created.status_code == 200, created.text
+    project = created.json()
+    assert project["workflow"] == "montage"
+    assert project["source"]["mode"] == "upload"
+    assert project["plan"]["mode"] == "montage"
+
+    missing = client.post(
+        "/api/projects/montage/upload",
+        json={"upload_id": "missing-upload", "settings": MONTAGE_SETTINGS},
+    )
+    assert missing.status_code == 404
+
+    local_missing = client.post(
+        "/api/projects/montage/local",
+        json={"video": str(tmp_path / "nope.mp4"), "settings": MONTAGE_SETTINGS},
+    )
+    assert local_missing.status_code == 400
+    assert "nu există" in local_missing.json()["detail"]
+
+    text_file = tmp_path / "nota.txt"
+    text_file.write_text("x", encoding="utf-8")
+    wrong_ext = client.post(
+        "/api/projects/montage/local",
+        json={"video": str(text_file), "settings": MONTAGE_SETTINGS},
+    )
+    assert wrong_ext.status_code == 400
+    assert "format video" in wrong_ext.json()["detail"]
+
+    # A normal Slideshow project cannot use the montage replan endpoint.
+    folder, music = _make_sources(tmp_path)
+    edit = client.post(
+        "/api/projects/local",
+        json={"folder": str(folder), "music": str(music), "settings": SETTINGS},
+    ).json()
+    assert edit["workflow"] == "edit"
+    wrong_replan = client.post(
+        f"/api/projects/{edit['id']}/montage/replan",
+        json={"settings": MONTAGE_SETTINGS},
+    )
+    assert wrong_replan.status_code == 409
+    assert "nu este un montaj" in wrong_replan.json()["detail"]
+
+
+def test_cloud_mode_blocks_local_montage(tmp_path: Path) -> None:
+    app = studio_server.create_app(data_dir=tmp_path / "cloud", mode="cloud")
+    with TestClient(app) as cloud:
+        payload = {"video": str(tmp_path / "film.mp4"), "settings": MONTAGE_SETTINGS}
+        assert cloud.post("/api/projects/montage/local", json=payload).status_code == 401
+        assert cloud.post("/api/montage/uploads").status_code == 401
+        registered = cloud.post(
+            "/api/auth/register",
+            json={"email": "montaj@example.com", "password": "parola-lunga", "name": "Montaj"},
+        )
+        assert registered.status_code == 200, registered.text
+        headers = {"Authorization": f"Bearer {registered.json()['token']}"}
+        blocked = cloud.post("/api/projects/montage/local", json=payload, headers=headers)
+        assert blocked.status_code == 403
+        assert "cloud" in blocked.json()["detail"].lower()
+
+
+def test_workflow_ui_static_assets(client: TestClient) -> None:
+    page = client.get("/").text
+    script = client.get("/app.js").text
+    styles = client.get("/styles.css").text
+
+    # Workflow menu lives in the top bar with three entries, in order.
+    menu = page.index('class="top-menu"')
+    topbar_end = page.index("</header>")
+    edit_pos = page.index('id="modeEdit"')
+    montage_pos = page.index('id="modeMontage"')
+    final_pos = page.index('id="modeFinal"')
+    assert menu < edit_pos < montage_pos < final_pos < topbar_end
+    assert ">Slideshow</button>" in page
+    assert ">Montaj</button>" in page
+    assert ">Adaugă Subtitrare</button>" in page
+    assert "Montaj pe ritm" not in page
+    assert "Video final</button>" not in page
+    assert 'class="mode-switch"' not in page
+
+    # Slideshow has no subtitle card or subtitle controls; subtitles live in Adaugă Subtitrare.
+    assert 'id="subtitlesCard"' not in page
+    assert 'id="subBurn"' not in page
+    assert 'id="subGenerateBtn"' not in page
+    assert 'id="finalCard2"' in page
+
+    # Montaj panel, steps and replan controls exist; clip selection stays optional.
+    assert 'id="panelMontage"' in page
+    assert 'id="montageSteps"' in page
+    assert 'id="montageReplanCard"' in page
+    assert 'id="montageCreateBtn"' in page
+    target_input = page[page.index('id="targetClips"') : page.index('id="targetClips"') + 160]
+    assert 'value="0"' in target_input
+    assert 'id="manualClips"' in page
+
+    # Topbar styling replaces the old rail switch.
+    assert ".top-menu {" in styles
+    assert ".mode-switch" not in styles
+
+    # JS defaults: automatic multi-clip selection, no leftover subtitle bindings.
+    assert 'FORM_KEY = "framaflux.studio.form.v2"' in script
+    assert '"#panelMontage"' in script
+    assert "burn_subtitles: false" in script
+    assert '$("#modeMontage")' in script
+    assert '$("#subBurn")' not in script
+    assert '$("#subGenerateBtn")' not in script
+    assert "populateFontSelect" not in script
+    assert "syncSubtitlePreview" not in script
+    assert "renderSubtitleJobState" not in script

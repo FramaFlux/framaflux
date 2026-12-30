@@ -76,8 +76,18 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   culoarea cuvântului rostit; cuvântul se colorează exact când este pronunțat
   (karaoke clasic, umplere lină sau doar cuvântul activ). Poziția pe verticală
   e continuă (slider 0–100%, între sus, mijloc și jos), pe lângă preseturi.
-  Subtitrările se pot descărca `.ass`/`.srt` sau se ard direct în MP4.
-- **Video final după Premiere** — FramaFlux randează montajul curat; tu îl editezi
+  Subtitrările se pot descărca `.ass`/`.srt` sau se ard direct în MP4. În Studio
+  subtitrările sunt doar în fluxul **Adaugă Subtitrare**; Slideshow și Montaj
+  nu afișează opțiuni de subtitrare.
+- **Montaj dintr-o filmare** — pornești de la un singur video lung (predică,
+  discurs, vlog) și FramaFlux taie automat pauzele (`pauses`) sau alege
+  momentele cele mai interesante (`highlights`), cu strategia `auto` implicită:
+  taie pauzele când filmarea are vorbire și liniște relevantă, altfel păstrează
+  cele mai bune momente. Nu are nevoie de piesă sau pistă audio; sunetul
+  original este păstrat (sau, dacă filmarea e mută, iese un montaj fără audio).
+  `framaflux montage <video> --mode auto|pauses|highlights --duration 60 --render`
+  sau fluxul **Montaj** din Studio. Fără subtitrări, efecte sau export Premiere.
+- **Adaugă Subtitrare (video final după Premiere)** — FramaFlux randează montajul curat; tu îl editezi
   în Premiere Pro 2019 și întorci videoul final. FramaFlux poate genera întâi un
   draft `.txt` editabil, tu îl corectezi (sau lipești textul exact), iar
   programul aliniază cuvintele pe voce și arde subtitrările într-un MP4 **nou**
@@ -97,13 +107,15 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
   MP4-ul final și instrucțiuni — tot ce trebuie ca să continui în Premiere pe
   alt calculator. Pentru subtitrarea pe un **strat separat (V2)** poți descărca
   un MOV transparent ProRes 4444 și XML-ul care o montează pe a doua pistă
-  video, peste film, cu sunetul pe A1. La fel și pe montajul pe ritm: din cardul
-  de subtitrări descarci „Strat subtitrare (MOV)" și „XML + strat V2", ca
-  subtitrarea să apară în Premiere exact ca în video-ul ars.
+  video, peste film, cu sunetul pe A1. La fel și pentru un plan pe ritm: prin
+  API-ul proiectului (`overlay.mov`, `premiere-overlay.xml`) descarci stratul
+  MOV și XML-ul V2, ca subtitrarea să apară în Premiere exact ca în video-ul
+  ars (în Studio, cardul de subtitrări nu mai apare la Slideshow; folosește
+  fluxul **Adaugă Subtitrare** pentru subtitrări).
 - **Efecte și titluri** — flash, zoom punch-in și titlu animat, puse pe bătaie și
   randate cu HyperFrames (HTML → MP4); proiectul HyperFrames generat rămâne
   editabil. `framaflux effects <plan.json>`, `framaflux render <plan.json> --effects`
-  sau din Studio, înainte de randare.
+  sau din Studio, în fluxul **Slideshow**, înainte de randare.
 - **Controlat din chat** — skill OpenCode + 7 comenzi (`/montaj`, `/planifica`,
   `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`): planul și
   raportul lui Markdown sunt arătate înainte de randare.
@@ -120,22 +132,25 @@ iar rezultatul poate fi predat mai departe în Premiere Pro.
 |---|---|---|
 | **E0** | Repo, schelet Python, `doctor`, identitate vizuală | ✅ Finalizat |
 | **E1** | `scan`, `beats`, `plan`, `render`, `verify` — montaj pe ritm | ✅ Finalizat · real „Colindători SC 96”: 61,27 s, 1920×1080, 30 fps, -13,9 LUFS, 39/39 tăieturi pe ritm, 9/9 verificări |
-| **E1.5** | **FramaFlux Studio** — interfață web locală + API REST | ✅ Funcțională în browser · `framaflux studio` |
+| **E1.5** | **FramaFlux Studio** — interfață web locală + API REST | ✅ Funcțională în browser · `framaflux studio` · meniu sus cu **Slideshow**, **Montaj**, **Adaugă Subtitrare** |
+| **Montaj** | `framaflux montage` — montaj dintr-o filmare lungă, fără muzică | ✅ Finalizat · taie pauzele sau alege momentele bune, păstrează sunetul original, randare + verificare; probat pe filmări sintetice (`lung.mp4`, `tacere.mp4`) |
 | **E2** | Export timeline Premiere (FCP7 XML) | ✅ Finalizat · import confirmat în Premiere Pro 2019 · piesa pe A1 + sunetul original al fiecărui clip pe A2 (pe mute, activabil individual) |
 | **E3** | Comenzi din chat + raport de plan | ✅ Finalizat · skill OpenCode + 7 comenzi (`/montaj`, `/planifica`, `/randeaza`, `/subtitrari`, `/efecte`, `/premiere`, `/verifica`) + raport Markdown (`framaflux report`, buton Studio „Raport plan”) |
-| **E4** | Subtitrări karaoke cu Whisper | ✅ Finalizat · transcriere locală cu timp pe cuvânt (`faster-whisper`, implicit `medium`, fallback CPU), transcriitor standalone (`framaflux transcribe`), catalog de fonturi cu verificarea diacriticelor românești (`framaflux fonts`), ASS/SRT/JSON, 3 moduri de evidențiere (`jump`, `sweep`, `active`), flux „video final” cu text corectat aliniat pe voce + MP4 nou (`framaflux final`, `framaflux burn`), burn-in în randarea pe plan și în Studio |
+| **E4** | Subtitrări karaoke cu Whisper | ✅ Finalizat · transcriere locală cu timp pe cuvânt (`faster-whisper`, implicit `medium`, fallback CPU), transcriitor standalone (`framaflux transcribe`), catalog de fonturi cu verificarea diacriticelor românești (`framaflux fonts`), ASS/SRT/JSON, 3 moduri de evidențiere (`jump`, `sweep`, `active`), flux „Adaugă Subtitrare” cu text corectat aliniat pe voce + MP4 nou (`framaflux final`, `framaflux burn`), burn-in în randarea pe plan (CLI) și în fluxul Adaugă Subtitrare din Studio |
 | **E5** | Efecte și titluri cu HyperFrames | ✅ Finalizat · flash, zoom punch-in și titlu pe bătaie, compoziție HyperFrames editabilă (`framaflux effects`, `render --effects`, card Studio) |
 | **E6** | Cloud `framaflux.ro` (conturi, upload, coadă de randare) | ✅ Implementat local · conturi + sesiuni (scrypt, token-uri hash-uite), izolare pe cont, coadă de randare persistentă în modul `cloud`; publicarea pe domeniu rămâne de făcut |
 
-**Verificat local:** 169 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
+**Verificat local:** 182 de teste trec, inclusiv pipeline complet folder → MP4 → verificare
 pe clipuri sintetice (H.264, 48 kHz AAC, -14 LUFS, tăieturi 100% pe bătaie),
 alegerea automată a ritmului după muzică, selecția celor mai potrivite clipuri
 într-un folder mare (păstrate în ordinea filmării), selecția cadrelor interesante, ordinea
 cronologică după metadate, exportul FCP7 XML pentru Premiere, raportul Markdown
 al planului, subtitrările karaoke cu diacritice (ASS/SRT, validarea fonturilor,
 alinierea textului corectat pe vorbire, burn-in real cu libass) și fluxul complet
-din Studio (plan → subtitrări → randare → verificare din browser, plus fluxul
-„video final” cu upload/local, draft, text corectat, subtitrări și ardere).
+din Studio (plan → randare → verificare din browser, plus fluxul „Adaugă
+Subtitrare” cu upload/local, draft, text corectat, subtitrări și ardere),
+precum și montajul dintr-o filmare lungă (tăiere de pauze, momente bune,
+randare și verificare din CLI și din meniul sus al Studio).
 **Demo real:** proiectul „Colindători SC 96” randat și verificat automat din Studio —
 9/9 verificări trecute, MP4 de 61,27 s descărcabil din interfață. Subtitrările
 Whisper pe materialul real au găsit puțină vorbire (2 captions în 2 din 40 de
@@ -165,19 +180,32 @@ framaflux studio --mode cloud   # conturi + coadă de randare (ca la framaflux.r
 ```
 
 Se deschide în browser la `http://127.0.0.1:8765/` o interfață black & gold, cu
-două fluxuri alese din bara de sus:
+**trei fluxuri în meniul de sus**:
 
-- **Montaj pe ritm** — trei pași: **Surse** (folder local sau încărcare) → **Plan**
-  (tabelul tăieturilor alese după muzică, raport Markdown, export Premiere XML,
-  cardul **Subtitrări după voce** cu font/culori/mod și sursa vorbirii) →
-  **Randare** (progres, player video, descărcare MP4, verificările automate).
-- **Video final** — pentru videoul întors din Premiere: **Video final** (cale
-  locală sau upload; numele propus, ex. `colindatori-sc-96 final`) → **Text &
-  voce** (generează local un draft `.txt` editabil cu Whisper; îl corectezi sau
-  încarci/lipești textul exact) → **Stil & randare** (font verificat pentru
-  diacritice, culori, previzualizare karaoke, descărcare `.ass/.srt/.json` și
-  ardere într-un MP4 nou `<nume>_subtitrari.mp4`). Pașii 2 și 3 sunt opționali:
-  poți sări direct la lipirea textului; sursa nu este niciodată modificată.
+- **Slideshow** — mai multe clipuri + piesă, fără subtitrări: **Surse** (folder
+  local sau încărcare; opțional alegi manual clipurile și ordinea, altfel
+  FramaFlux alege automat cele mai potrivite N clipuri în ordinea filmării) →
+  **Plan** (tabelul tăieturilor alese după muzică, raport Markdown, export
+  Premiere XML, cardul **Efecte pe bătaie** cu HyperFrames) → **Randare**
+  (progres, player video, descărcare MP4, verificările automate).
+- **Montaj** — o singură filmare lungă, fără muzică și fără subtitrări: **Surse**
+  (cale locală sau upload) → **Plan** (strategia auto / taie pauzele /
+  momentele bune, durata țintă, lungimea segmentului, pragul de liniște,
+  tabelul segmentelor și raportul Markdown) → **Randare** (păstrează sunetul
+  original sau iese fără audio dacă filmarea e mută, apoi verificare automată).
+  Nu are carduri de subtitrări, efecte sau export Premiere.
+- **Adaugă Subtitrare** — singurul flux cu subtitrări, pentru videoul întors din
+  Premiere: **Video final** (cale locală sau upload; numele propus, ex.
+  `colindatori-sc-96 final`) → **Text & voce** (generează local un draft `.txt`
+  editabil cu Whisper; îl corectezi sau încarci/lipești textul exact) → **Stil &
+  randare** (font verificat pentru diacritice, culori, previzualizare karaoke,
+  descărcare `.ass/.srt/.json` și ardere într-un MP4 nou
+  `<nume>_subtitrari.mp4`). Pașii 2 și 3 sunt opționali: poți sări direct la
+  lipirea textului; sursa nu este niciodată modificată.
+
+Proiectele **Slideshow** și **Montaj** apar amândouă în **Recente** (cu eticheta
+`montaj` la cele de montaj) și se redeschid în fluxul lor; cele **Adaugă
+Subtitrare** au lista lor separată.
 
 Totul rulează pe calculatorul tău; clipurile nu pleacă nicăieri în modul local.
 Setările alese în formulare rămân salvate la refresh (localStorage), iar proiectele
@@ -375,7 +403,14 @@ framaflux subtitles output/montaj_plan.json --font "Georgia" --color "#FFFFFF" -
 #    opțional: --source music (versurile piesei) · --highlight-mode sweep|active
 #    · --uppercase · --font-size 62 · --position bottom · --model small
 
+# 3d. Montaj dintr-o filmare lungă (fără muzică): taie pauzele sau alege momentele bune
+framaflux montage "C:\cale\catre\filmare.mp4" --mode auto --duration 60 --segment 4
+#    --mode pauses | highlights · --min-silence 0.35 --silence-db -35
+#    --format 9x16-1080 | 16x9-1080 | 16x9-720 · --fps 30 --fade-out 1.5
+#    adaugă --render pentru MP4 + verificare automată
+
 # 4. Randază planul; verificarea pornește automat. Cu --subtitles se arde ASS-ul generat
+#    (--subtitles e disponibil doar aici, în CLI; în Studio doar la Adaugă Subtitrare)
 framaflux render output/montaj_plan.json --subtitles
 
 # 5. Re-verifică oricând un MP4
@@ -501,6 +536,7 @@ framaflux/
 ├─ src/framaflux/          # CLI, doctor, brand, pipeline (scan/beats/plan/render/verify)
 │  ├─ cuts.py              # selecția tăieturilor după muzică (programare dinamică)
 │  ├─ highlights.py        # analiza cadrelor interesante din fiecare clip
+│  ├─ montage.py           # montaj dintr-o filmare: detectare pauze, momente bune, plan
 │  ├─ report.py            # raportul Markdown al planului (înainte de randare)
 │  ├─ fonts.py             # catalog de fonturi + verificarea diacriticelor românești
 │  ├─ transcribe.py        # faster-whisper local, timp pe cuvânt, cache, fallback CPU

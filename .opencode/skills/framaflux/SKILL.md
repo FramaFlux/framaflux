@@ -38,6 +38,7 @@ framaflux scan  "<clip folder>" -o output/scan.json
 framaflux beats "<music file>" -o output/beats.json
 framaflux plan  "<clip folder>" --music "<music>"  # scan + beats + EDL JSON
 framaflux auto  "<clip folder>" --music "<music>"  # plan -> report -> render -> verify in one go
+framaflux montage "<long recording>" --mode auto --duration 60 --render  # one-recording montage, no music
 framaflux report output/<slug>_plan.json            # Markdown plan report (review before render)
 framaflux style "<reels folder>" -o output/stil.json  # measurable style profile from 2-3 Reels
 framaflux style "<reels folder>" --learn          # accumulate it in the learned library
@@ -92,6 +93,8 @@ pipeline through a REST API (`/api/health`, `/api/defaults`, `/api/fonts`,
 `/api/projects`, `/api/uploads`, `/api/projects/{id}/plan|report.md|replan|render|video|download|verify|premiere.xml`,
 `POST /api/projects/{id}/subtitles`, `GET /api/projects/{id}/subtitles.ass|.srt|.json`,
 `POST /api/projects/{id}/effects`, `GET /api/projects/{id}/effects.json|.html`,
+`POST /api/montage/uploads`, `POST /api/projects/montage/local|upload`,
+`POST /api/projects/{id}/montage/replan`,
 `POST /api/auth/register|login`, `GET /api/auth/me`, `POST /api/auth/logout`,
 `GET /api/queue`, `DELETE /api/projects/{id}`, `DELETE /api/final/projects/{id}`
 (remove a project and its generated files; refused with 409 while a job runs),
@@ -106,8 +109,49 @@ plus the final-video (no timeline) flow: `/api/final/uploads`,
 `/source|video|download`).
 Project state lives in `studio_data/` (ignored by Git). `--mode cloud` disables
 local folder access; it is the switch the future framaflux.ro deployment uses.
-The Studio UI has two workflows: "Montaj pe ritm" (legacy plan flow) and
-"Video final" (3 skippable steps: Video final → Text & voce → Stil & randare).
+The Studio UI has three workflows in the top menu (`.top-menu`):
+**Slideshow** (multi-clip plan on music, with effects and Premiere export, no
+subtitle options), **Montaj** (one long recording cut automatically; no music,
+subtitles, effects or Premiere export), and **Adaugă Subtitrare** (the only
+workflow with subtitles; 3 skippable steps: Video final → Text & voce → Stil &
+randare). Recent projects and the backend report `workflow: "montage"` vs
+`"edit"`; legacy plan-subtitle API endpoints still exist but are not exposed
+in the Slideshow UI.
+
+Montage (`framaflux montage <video>`):
+
+```bash
+framaflux montage "<recording>" --mode auto --duration 60 --segment 4 \
+  --min-silence 0.35 --silence-db -35 --format 9x16-1080 --fps 30 \
+  --fade-out 1.5 --loudness -14 --render
+```
+
+- `montage.py` analyses the audio with FFmpeg silence detection:
+  `detect_silences` and `speech_ranges` feed `build_montage_plan` /
+  `montage_plan_from_settings`. Modes: `pauses` (remove silences, keep speech,
+  cap at target duration), `highlights` (score windows by audio/video interest),
+  `auto` (use pauses when speech/pauses exist and there is meaningful silence,
+  otherwise highlights). Plans set `mode: "montage"` (and
+  `timeline.mode: "montage"`), `audio.source: "source" | "silent"`, no beats
+  (`beats: []`, `bpm: null`), no effects/style; they render through the normal
+  `render_plan` / `validate_plan` pipeline. No soundtrack file is required:
+  source audio is concatenated with 15 ms edge fades, or an `anullsrc` silent
+  track is generated for silent recordings; loudness/conform checks are skipped
+  or adapted in `verify.py`. `report.py` and `plan.py` print a montage table and
+  summary.
+- Montaj is deliberately limited: no subtitles, no HyperFrames effects, no
+  Premiere XML. CLI/API errors are in Romanian; in Studio the Montaj workflow
+  has its own source panel (`#panelMontage`), settings/replan card and table
+  headers, and hides subtitle/effects/Premiere controls. `POST
+  /api/projects/{id}/montage/replan` regenerates a montage plan; `/replan`,
+  `/subtitles`, `/effects`, `/overlay.mov` and `/premiere-overlay.xml` refuse
+  montage projects with 409/422, and `/render` ignores subtitles.
+- Montaj form settings: single local path or one uploaded video, name optional,
+  mode `auto|pauses|highlights`, target duration 60 s, segment length 4 s, min
+  silence 0.35 s, silence threshold -35 dB, format `9x16-1080` / `16x9-1080` /
+  `16x9-720`, fps 30, fade-out 1.5 s, loudness -14 LUFS. Projects with a
+  montage plan open in the Montaj workflow and carry a `montaj` badge in
+  Recente.
 
 `auto` takes the same plan options plus `-o` (MP4), `--plan-out`, `--no-report`,
 `--no-verify`, `--effects` (apply the plan's HyperFrames effects) and
@@ -284,9 +328,11 @@ preset and margin), `--margin-v`,
   corrected text aligned 9/9, burn to `colindatori-sc-96 final_subtitrari.mp4`,
   source byte-identical); say so instead of claiming it was run on the real
   final video.
-- **Studio** — mode switch in the top bar: "Montaj pe ritm" (legacy: Surse →
-  Plan with the "Subtitrări după voce" card → Randare with "Arde subtitrările în
-  randare") and "Video final" (3 skippable steps: 1 Video final — local path or
+- **Studio** — top menu workflows: **Slideshow** (Surse → Plan with the
+  HyperFrames effects card and Premiere export → Randare; no subtitle options),
+  **Montaj** (one long recording, own plan/replan/card, no subtitles/effects/
+  Premiere), and **Adaugă Subtitrare** (the only workflow with subtitles; 3
+  skippable steps: 1 Video final — local path or
   upload, proposed label `colindatori-sc-96 final`; 2 Text & voce — generate a
   local draft, download it, edit/paste corrected text, save; 3 Stil & randare —
   font select grouped by diacritics coverage (fonts without all diacritics
@@ -333,9 +379,9 @@ preset and margin), `--margin-v`,
   big file), and `GET /api/final/projects/{id}/premiere-overlay.xml` builds the
   timeline with V1 video, V2 overlay and A1 audio. Premiere imports the MOV as
   an alpha clip: the layer can be toggled/moved, but the text stays the ASS/SRT.
-  The montage flow has the same pair for its plan: `GET /api/projects/{id}/overlay.mov`
+  The legacy plan flow has the same pair through the API: `GET /api/projects/{id}/overlay.mov`
   and `GET /api/projects/{id}/premiere-overlay.xml` (video on V1, subtitles on
-  V2, soundtrack on A1) - links in the subtitles card. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
+  V2, soundtrack on A1), but not in the Slideshow UI. API: `GET /api/fonts`, `POST /api/projects/{id}/subtitles`
   (`style`, `source`, `model`, `language`, `vad`, `allow_missing_diacritics`;
   background job with `subtitles.status` running/done/error and progress),
   `GET /api/projects/{id}/subtitles.ass|.srt|.json`; render/replan are refused
@@ -381,7 +427,7 @@ framaflux render <plan.json> --effects                 # render, then apply the 
   max 8; zoom ×1.08, 0.32 s, every 2 beats, max 12; title 2.5 s, centered,
   Playfair Display 96 px, `#F5F1E8` with `#D4AF37` accent. Ranges are validated
   (e.g. intensity 0–1, zoom 1.01–2, title duration 0.21–60 s).
-- **Studio** — "Efecte pe bătaie" card in the Plan step (enable for render,
+- **Studio** — "Efecte pe bătaie" card in the Plan step of the **Slideshow** workflow (enable for render,
   flash/zoom/title toggles, title text/duration, flash color/intensity, zoom
   scale, flash spacing). The render request takes
   `effects: {enabled, flash, zoom, title}`; `POST /api/projects/{id}/effects`
@@ -570,10 +616,20 @@ Ask before changing them globally; per-run CLI flags are fine.
    writes `<label>_subtitrari.ass/.srt/.json` and a new MP4
    `<label>_subtitrari.mp4` (e.g. `colindatori-sc-96 final_subtitrari.mp4`).
    Report captions/words/alignment stats, warnings and both the new MP4 and
-   that the source stayed intact. The same flow is in Studio mode "Video
-   final" (3 skippable steps); `/subtitrari <video> [text]` handles it from
-   chat. Default model is `medium` (slow on CPU; mention `small`/`base` if the
-   user wants speed).
+   that the source stayed intact. The same flow is in Studio workflow "Adaugă
+   Subtitrare" (3 skippable steps); `/subtitrari <video> [text]` handles it
+   from chat. Default model is `medium` (slow on CPU; mention `small`/`base` if
+   the user wants speed).
+7b. Montage from one long recording (no music, no subtitles): when the user
+   wants pauses removed or the best moments kept from a single recording, run
+   `framaflux montage "<video>" --mode auto|pauses|highlights --duration N`
+   (useful flags: `--segment`, `--min-silence`, `--silence-db`, `--format`,
+   `--fps`, `--fade-out`, `--loudness`, `--render`). Show the segment table /
+   report and warnings; explain `auto` chose pauses or highlights and whether
+   the source audio or a silent track was used. Do not offer subtitles,
+   HyperFrames effects or Premiere export for a montage; Studio's **Montaj**
+   workflow is the clickable equivalent and keeps the original audio (or
+   silence) without a soundtrack.
 
 ## Cloud / GitHub notes
 
